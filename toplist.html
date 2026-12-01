@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<!-- [수정이력]
+ v1.1 2026-11-27 TOP30 일별표·주차 Summary·히트맵·테마/섹터 집계·Firebase 조회·PC 업데이트 요청 신규.
+ 표 JS는 stock_search.html 마스터를 복사하고 tl 접두사 사용. 원본과 화면 편집 사본 분리.
+-->
+<html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TOP30 · 테마 자금흐름</title>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+<style>
+:root{--bg:#0c0c0e;--bg2:#141416;--bg3:#1c1c1f;--border:rgba(255,255,255,0.2);--border2:rgba(255,255,255,0.3);--text:#f0f0f0;--text2:#ccc;--text3:#999;--stock:#fbbf24;--pos:#34d399;--neg:#fb7185;--r:10px;--r-sm:6px;}
+*{box-sizing:border-box;margin:0;padding:0;}
+body{font-family:'Noto Sans KR',sans-serif;background:var(--bg);color:var(--text);min-height:100vh;font-size:16px;}
+.nav{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--bg);z-index:100;}
+.nav-left{display:flex;align-items:center;gap:10px;}
+.nav-back{font-size:22px;color:var(--text2);text-decoration:none;}
+.nav-logo{font-family:'DM Mono',monospace;font-size:15px;color:var(--text2);}
+.nav-date{font-family:'DM Mono',monospace;font-size:13px;color:var(--text3);}
+.toolbar{display:flex;gap:8px;padding:12px 20px;border-bottom:1px solid var(--border);flex-wrap:wrap;align-items:center;}
+.btn{font-size:14px;padding:8px 15px;border-radius:6px;border:1px solid var(--border2);background:var(--bg2);color:var(--text2);cursor:pointer;font-family:'Noto Sans KR',sans-serif;transition:all .15s;white-space:nowrap;}
+.btn:hover{border-color:var(--stock);color:var(--stock);}
+.btn.primary{border-color:var(--stock);color:var(--stock);}
+.confirm-bar{font-family:'DM Mono',monospace;font-size:13px;color:var(--text3);padding:7px 20px;min-height:30px;}
+.wrap{padding:20px;overflow-x:auto;}
+.resizable-table{width:max-content;min-width:100%;border-collapse:collapse;table-layout:fixed;}
+.resizable-table th{font-family:'DM Mono',monospace;font-size:12px;color:var(--text2);padding:10px 12px;border:2px solid var(--border2);background:var(--bg2);text-align:left;white-space:nowrap;position:relative;user-select:none;}
+.th-inner{display:flex;align-items:center;justify-content:space-between;gap:4px;}
+.th-input{background:transparent;border:none;color:var(--text2);font-family:'DM Mono',monospace;font-size:12px;outline:none;width:calc(100% - 20px);cursor:text;}
+.th-input:focus{color:var(--text);border-bottom:1px solid var(--stock);}
+.th-del{cursor:pointer;color:var(--text3);font-size:11px;flex-shrink:0;padding:0 2px;}
+.th-del:hover{color:var(--neg);}
+.resizer{width:6px;height:100%;position:absolute;right:0;top:0;cursor:col-resize;background:transparent;z-index:2;}
+.resizer:hover,.resizer.active{background:var(--stock);}
+.resizable-table td{padding:0;border:2px solid var(--border2);vertical-align:top;overflow:hidden;}
+.resizable-table td textarea{width:100%;background:transparent;border:none;color:var(--text);font-size:14px;padding:9px 11px;font-family:'Noto Sans KR',sans-serif;outline:none;resize:vertical;line-height:1.6;box-sizing:border-box;min-height:72px;max-height:400px;overflow-y:auto;}
+.resizable-table td input[type=date]{width:100%;background:transparent;border:none;color:var(--text2);font-size:13px;padding:9px 11px;font-family:'DM Mono',monospace;outline:none;box-sizing:border-box;}
+.resizable-table td textarea:focus,.resizable-table td input[type=date]:focus{background:rgba(251,191,36,0.05);}
+tr:hover td{background:rgba(255,255,255,0.02);}
+.drag-handle{cursor:grab;color:var(--text3);font-size:14px;user-select:none;display:block;text-align:center;padding:8px 4px;}
+.drag-handle:active{cursor:grabbing;}
+tr.dragging{opacity:0.4;}
+tr.drag-over td{border-top:2px solid var(--stock)!important;}
+.del-btn{font-size:12px;color:var(--text3);cursor:pointer;padding:3px 8px;border:1px solid var(--border);border-radius:4px;background:transparent;transition:all .15s;}
+.del-btn:hover{border-color:var(--neg);color:var(--neg);}
+.add-row-btn{width:100%;padding:12px;font-size:14px;font-family:'DM Mono',monospace;border:1px dashed var(--border2);background:transparent;color:var(--text3);cursor:pointer;transition:all .15s;margin-top:-2px;}
+.add-row-btn:hover{border-color:var(--stock);color:var(--stock);}
+.empty-msg{text-align:center;padding:48px;color:var(--text3);font-size:15px;font-family:'DM Mono',monospace;}
+.tabs{display:flex;padding:0 20px;border-bottom:1px solid var(--border);}
+.tab{font-family:'DM Mono',monospace;font-size:14px;color:var(--text3);padding:13px 16px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;transition:color .15s,border-color .15s;}
+.tab:hover{color:var(--text2);}
+.tab.on{color:var(--text);border-bottom-color:var(--stock);}
+/* ---- 엑셀 스타일 테이블 v2 ---- */
+.ex-table-wrap{overflow-x:auto;}
+.ex-table{
+  border-collapse:collapse;
+  table-layout:fixed;
+  width:auto;
+}
+.ex-table th{
+  font-family:'DM Mono',monospace;font-size:12px;color:var(--text2);
+  padding:9px 11px;border:2px solid var(--border2);background:var(--bg2);
+  text-align:left;white-space:nowrap;position:relative;user-select:none;
+}
+.ex-table td{
+  padding:0;border:2px solid var(--border2);
+  vertical-align:top;overflow:hidden;
+  /* height는 JS로 직접 설정 */
+}
+/* textarea: td 높이 100% 채우고, 넘치면 스크롤 */
+.ex-table td textarea{
+  display:block;
+  width:100%;
+  height:100%;          /* td 높이 따라감 */
+  min-height:60px;      /* 최소 높이 */
+  background:transparent;border:none;color:var(--text);
+  font-size:14px;padding:8px 10px;
+  font-family:'Noto Sans KR',sans-serif;outline:none;
+  resize:none;
+  line-height:1.6;box-sizing:border-box;
+  overflow-y:auto;      /* 내용 넘치면 스크롤 */
+}
+.ex-table td textarea:focus{background:rgba(251,191,36,0.04);}
+.ex-table td input[type=date]{
+  display:block;width:100%;
+  background:transparent;border:none;color:var(--text2);
+  font-size:13px;padding:8px 10px;
+  font-family:'DM Mono',monospace;outline:none;box-sizing:border-box;
+}
+/* 열 너비 핸들 */
+.col-rz{
+  position:absolute;right:0;top:0;
+  width:5px;height:100%;
+  cursor:col-resize;background:transparent;z-index:3;
+}
+.col-rz:hover,.col-rz.rz-active{background:var(--stock);}
+/* 행 높이 핸들 행 */
+.rh-row td{
+  padding:0!important;
+  height:5px!important;
+  border-top:none!important;
+  border-left:2px solid var(--border2)!important;
+  border-right:2px solid var(--border2)!important;
+  border-bottom:2px solid var(--border2)!important;
+  background:transparent!important;
+  cursor:row-resize;
+  position:relative;
+}
+.rh-row td::after{
+  content:'';position:absolute;
+  bottom:1px;left:10%;right:10%;
+  height:2px;background:rgba(255,255,255,0.15);
+  border-radius:1px;transition:background .1s;
+}
+.rh-row:hover td::after{background:var(--stock);}
+/* drag reorder */
+.drag-handle{cursor:grab;color:var(--text3);font-size:14px;user-select:none;display:block;text-align:center;padding:6px 3px;}
+tr:hover .ex-table td{background:rgba(255,255,255,0.015);}
+
+/* contenteditable 셀 공통 스타일 */
+.ce-cell{
+  width:100%;min-height:28px;
+  min-height:60px;
+  background:transparent;
+  color:var(--text);
+  font-size:14px;
+  padding:8px 10px;
+  font-family:'Noto Sans KR',sans-serif;
+  line-height:1.6;
+  box-sizing:border-box;
+  outline:none;
+  overflow-y:auto;
+  word-break:break-word;
+  white-space:pre-wrap;
+}
+.ce-cell:focus{background:rgba(251,191,36,0.04);}
+.ce-cell:empty:before{content:attr(placeholder);color:var(--text3);pointer-events:none;}
+.ce-cell b, .ce-cell strong{color:inherit;}
+
+
+
+.col-rz-ss{position:absolute;right:0;top:0;width:5px;height:100%;cursor:col-resize;z-index:1;}.col-rz-ss:hover{background:var(--stock);}
+.section{padding:12px 20px}.hint{color:var(--text3);font-size:13px;line-height:1.7}.controls{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.controls label{display:flex;gap:5px;align-items:center;font-size:13px}select,input[type=date]{background:var(--bg2);color:var(--text);border:1px solid var(--border2);padding:8px;border-radius:5px}h2{font-size:17px;margin-bottom:10px}.tl-sort{background:transparent;border:0;color:#fbbf24;cursor:pointer;display:block}.tl-both td{border-top-color:#fbbf24!important}.ce-cell{min-height:35px;max-height:160px}.wrap{padding-top:4px}.panel{border:1px solid var(--border);border-radius:8px;padding:12px;margin-top:10px}
+</style></head><body>
+<div class="nav"><div class="nav-left"><a class="nav-back" href="home.html">←</a><div class="nav-logo">TOP30 · 테마 자금흐름</div></div><div class="hint" id="tl-identity"></div></div>
+<section class="section"><h2>상승률 · 거래대금 누적 분석</h2>
+<div class="controls">
+<label>기준일 <select id="tl-date" onchange="tlBuild()"></select></label>
+<label>화면 <select id="tl-view" onchange="tlBuild()"><option value="weekly">주차별 Summary</option><option value="daily">일별 TOP30</option><option value="theme">기간별 테마</option><option value="sector">기간별 섹터</option><option value="heatmap">날짜별 히트맵</option></select></label>
+<label>순위 <select id="tl-kind" onchange="tlBuild()"><option value="both">두 순위 통합</option><option value="gainers">상승률 TOP30</option><option value="value">거래대금 TOP30</option></select></label>
+<label>집계 기간 <select id="tl-period" onchange="tlBuild()"><option value="5">최근 5거래일</option><option value="20" selected>최근 20거래일</option><option value="all">전체</option></select></label>
+<label>테마 귀속 <select id="tl-allocation" onchange="tlBuild()"><option value="primary">테마1 전액</option><option value="split">두 테마 반분</option></select></label>
+<label>일별 묶기 <select id="tl-group" onchange="tlBuild()"><option value="none">순위</option><option value="theme">테마</option><option value="sector">섹터</option></select></label>
+<button class="btn" onclick="tlLoad()">Firebase 새로고침</button>
+</div>
+<p class="hint" id="tl-period-info"></p><p class="hint" id="tl-data-info"></p>
+<div class="panel"><div class="controls"><label>수집 기준일 <input type="date" id="tl-request-date"></label><button class="btn primary" onclick="tlRequest()">PC에 업데이트 요청</button><button class="btn" onclick="tlCancel()">대기 요청 취소</button></div>
+<p class="hint">집 PC에서 ‘홈페이지 연결 대기’를 실행해야 작동합니다. PC가 꺼져 있으면 대기합니다. 일봉 전종목 최초 수집은 수십 분이 걸릴 수 있습니다.</p><p class="hint" id="tl-job"></p></div>
+<p id="tl-status" role="status" class="hint">준비 중…</p>
+<p class="hint">집계는 동일 날짜·종목 중복을 제거합니다. 거래대금은 순유입이 아닌 해당 종목의 거래 규모입니다. 빈 거래대금은 0으로 계산하지 않습니다. 한달은 저장된 최근 20거래일입니다.</p>
+</section>
+<div class="toolbar"><button class="btn" onclick="tlAddRow()">+ 행 추가</button><button class="btn" onclick="tlAddCol()">+ 열 추가</button><button class="btn" onclick="tlReset()">작업 사본 초기화·재집계</button><span class="hint" id="tl-edit-note"></span></div>
+<div id="confirm-bar" class="confirm-bar"></div>
+<div class="wrap"><div style="overflow-x:auto"><table class="ex-table" id="main-table"><thead id="main-thead"></thead><tbody id="main-tbody"></tbody></table><div id="main-empty" class="empty-msg">저장된 데이터가 없습니다.</div></div></div>
+<script src="toplist_core.js"></script><script src="toplist_app.js"></script><script src="toplist_table.js"></script>
+</body></html>
