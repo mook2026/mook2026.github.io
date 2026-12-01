@@ -20,6 +20,29 @@
       캔들을 Chart.js 플러그인으로 캔버스에 직접 그리는 방식으로 전환(makeCandlestickPlugin).
       색상 한국 증시 관례로 변경: 양봉=빨강, 음봉=파랑. 삼선전환도 진행중(미확정) 라인=초록.
       삼선전환도 캔들 간격을 슬롯너비 기준으로 재계산(갭 축소)
+  v6. 종목 추가: 입력창 1개로 통합(종목명 / 6자리 코드 / 티커) + 자동완성, KRX 종목사전(2,771개, 코넥스 제외) 내장,
+      코스피 .KS / 코스닥 .KQ 자동판별, 사전에 없는 6자리 코드는 .KS 시도 후 실패 시 .KQ 자동 재시도(코드 자동 교정)
+      코드 칸에 6자리만 입력해도 .KS/.KQ 자동 보정
+      속도: 스크리닝 일봉 3년치만 수신(period1/period2) · 표에는 '결과값'만 캐시(일봉 원본 미저장 → localStorage 용량초과 방지)
+      동시요청 6개 제한 · 프록시 대기시간 단축 · 없는 종목(Not Found) 즉시 중단 · 전체 업데이트는 캐시 무시하고 실제 갱신
+      차트는 5년치를 압축 저장(30분)+세션 메모리 재사용(열 때마다 다시 받지 않음) · market_index.html이 받아둔 구캐시(5y) 재사용
+      결과 캐시 키 scr3로 버전업(구캐시 자동무효화)
+  v7. 탭 2개: [📋 스테이지 표](기존 표 그대로 보존) / [📈 HTS 보기](왼쪽 종목목록 + 오른쪽 차트)
+      HTS 보기: 상단 '차트 보기' 입력창에 종목명/코드/티커를 치면 표에 추가하지 않고 바로 차트 표시,
+      ↑↓ 키로 목록 이동, 최근 조회 종목 목록, [표에 추가] 버튼
+      HTS식 코드(A053800) 인식 → 안랩 등 정상 조회 / 표의 이름이 코드·숫자면 한글 종목명으로 자동 변환 + 중복 행 병합
+      미국 종목·지수도 한글 이름(HTS 표기 기준) 사전 내장 (애플, 엔비디아, 나스닥 등)
+      속도: 일봉 5년치를 브라우저 디스크(IndexedDB)에 저장 → 다음부터 새로 안 받음, 오래된 데이터는 최근 1개월만 받아 이어붙임(증분),
+      액면분할 등으로 과거 값이 바뀌면 자동 전체 재수신, 7일마다 전체 재수신 / 표 계산은 저장된 일봉 중 최근 3년만 사용
+      v8 예약: STATIC_BARS_BASE(파이썬이 미리 받아둔 일봉 파일 경로) 지정하면 야후보다 먼저 읽음
+  v8. 3선 수렴 조건 추가(5/20/40 EMA가 붙고 + 20·40선 기울기가 수평 이상) - 기존 신호 판정 로직은 변경 없음
+      붙음 = (5·20·40 EMA 최대-최소) ÷ 종가 ≤ CONV_PCT(3%) / 기울기 = 20선·40선의 CONV_SLOPE_N(5)봉 변화율이 모두 0% 이상
+      이력 구분 = 붙음 구간이 시작되기 직전 CONV_HIST_N(10)봉 중 가장 많았던 스테이지가 S1~S3면 '조정형', S4~S6이면 '바닥형'
+      표에 '3선수렴' 열(라벨+최근 발생일, 오늘이면 🟢) · 차트 리본 아래쪽에 수렴 띠 · 스냅샷 칩 추가
+      결과 캐시 키 scr4로 버전업(구캐시 자동무효화)
+      수식(텍스트): 붙음_i = (MAX(E5,E20,E40)-MIN(E5,E20,E40))/종가_i*100 <= 3
+                    기울기_i = (E20_i/E20_(i-5)-1)*100 >= 0 AND (E40_i/E40_(i-5)-1)*100 >= 0
+                    신호_i = 붙음_i AND 기울기_i
   [주의] market_index.html은 이 작업으로 수정하지 않음(별도 페이지로 분리)
   [주의] 캐시 키(mstage_ 접두사)는 Firebase 저장 제외 규칙 유지
 -->
@@ -105,6 +128,34 @@ tr.drag-over td{border-top:2px solid var(--stock)!important;}
 .rh-row td::after{content:'';position:absolute;bottom:1px;left:10%;right:10%;height:2px;background:rgba(255,255,255,0.15);border-radius:1px;transition:background .1s;}
 .rh-row:hover td::after{background:var(--stock);}
 
+.tabs{display:flex;gap:8px;align-items:center;margin-bottom:14px;flex-wrap:wrap;}
+.tab-btn{font-size:14px;padding:8px 18px;border-radius:6px;border:1px solid var(--border2);background:var(--bg2);color:var(--text2);cursor:pointer;font-family:'Noto Sans KR',sans-serif;}
+.tab-btn:hover{border-color:var(--stock);color:var(--stock);}
+.tab-btn.on{background:var(--stock);color:#0c0c0e;border-color:var(--stock);font-weight:600;}
+.tabs .sp{flex:1;}
+.hts-wrap{display:flex;gap:12px;align-items:flex-start;}
+.hts-left{width:240px;flex:none;background:var(--bg2);border:1px solid var(--border);border-radius:var(--r);max-height:80vh;overflow-y:auto;position:sticky;top:70px;}
+.hts-sec{font-size:12px;color:var(--text3);padding:8px 10px;border-bottom:1px solid var(--border);background:var(--bg3);position:sticky;top:0;z-index:1;}
+.hts-item{display:flex;align-items:center;gap:6px;padding:8px 10px;cursor:pointer;border-bottom:1px solid var(--border);font-size:14px;color:var(--text);}
+.hts-item:hover{background:rgba(255,255,255,0.05);}
+.hts-item.sel{background:rgba(251,191,36,0.15);color:var(--stock);}
+.hts-nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.hts-stg{font-family:'DM Mono',monospace;font-size:11px;font-weight:700;padding:2px 6px;border-radius:4px;color:#0c0c0e;flex:none;}
+.hts-stg.hts-ld{background:var(--bg3);color:var(--text3);}
+.hts-right{flex:1;min-width:0;}
+.hts-head{display:flex;align-items:center;gap:10px;margin-bottom:8px;min-height:30px;}
+#hts-chart-slot .chart-panel{margin-top:0;}
+#hts-chart-slot .close-panel{display:none;}
+@media(max-width:820px){.hts-wrap{flex-direction:column;}.hts-left{width:100%;max-height:220px;position:static;}}
+.add-box{position:relative;}
+.add-input{width:280px;max-width:60vw;font-size:14px;padding:8px 12px;border-radius:6px;border:1px solid var(--border2);background:var(--bg2);color:var(--text);font-family:'Noto Sans KR',sans-serif;outline:none;}
+.add-input:focus{border-color:var(--stock);}
+.add-suggest{display:none;position:absolute;left:0;top:calc(100% + 4px);min-width:100%;width:max-content;max-width:90vw;background:var(--bg3);border:1px solid var(--border2);border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,0.55);z-index:1000;overflow:hidden;}
+.sug-item{display:flex;justify-content:space-between;gap:16px;padding:8px 12px;cursor:pointer;font-size:14px;}
+.sug-item:hover,.sug-item.on{background:rgba(251,191,36,0.12);}
+.sug-name{color:var(--text);}
+.sug-meta{font-family:'DM Mono',monospace;font-size:12px;color:var(--text3);}
+
 /* 차트 패널 */
 .chart-panel{background:var(--bg2);border:1px solid var(--border);border-radius:var(--r);padding:20px;margin-top:16px;display:none;}
 .chart-wrap,.chart-sub-wrap{user-select:none;-webkit-user-select:none;}
@@ -139,12 +190,25 @@ tr.drag-over td{border-top:2px solid var(--stock)!important;}
 </div>
 <div class="toolbar">
   <button class="btn primary" onclick="fetchAllScreening()">↻ 전체 업데이트</button>
-  <button class="btn" onclick="addStockRow()">+ 종목 추가</button>
+  <div class="add-box">
+    <input id="add-input" class="add-input" type="text" placeholder="종목명 또는 코드 (예: 삼성전자, 000660, AAPL)" autocomplete="off" oninput="sugInput('add-input')" onkeydown="sugKey('add-input',event)" onfocus="sugInput('add-input')" onblur="setTimeout(function(){sugHide('add-input')},150)"/>
+    <div class="add-suggest" id="add-suggest"></div>
+  </div>
+  <button class="btn" onclick="submitAdd()">+ 종목 추가</button>
   <button class="btn" onclick="addMemoCol()">+ 열 추가</button>
 </div>
 <div class="status-bar" id="status-bar"></div>
 
 <div class="wrap">
+  <div class="tabs">
+    <button class="tab-btn on" id="tab-table" onclick="switchTab('table')">📋 스테이지 표</button>
+    <button class="tab-btn" id="tab-hts" onclick="switchTab('hts')">📈 HTS 보기</button>
+    <div class="add-box" style="margin-left:8px;">
+      <input id="view-input" class="add-input" type="text" placeholder="차트 보기: 종목명·코드 (표에 안 담김)" autocomplete="off" oninput="sugInput('view-input')" onkeydown="sugKey('view-input',event)" onfocus="sugInput('view-input')" onblur="setTimeout(function(){sugHide('view-input')},150)"/>
+      <div class="add-suggest" id="view-suggest"></div>
+    </div>
+  </div>
+  <div id="pane-table">
   <div class="section-title">스크리닝 (스테이지 + MACD3종 + 매수구간)</div>
   <div class="legend">
     <div class="legend-item"><div class="legend-dot" style="background:var(--s1)"></div>스테이지1 (5&gt;20&gt;40 최강세)</div>
@@ -169,6 +233,7 @@ tr.drag-over td{border-top:2px solid var(--stock)!important;}
     </table>
   </div>
 
+  <div id="chart-home">
   <div class="chart-panel" id="chart-panel">
     <div class="chart-header">
       <div>
@@ -192,15 +257,27 @@ tr.drag-over td{border-top:2px solid var(--stock)!important;}
       <div class="loading-overlay" id="chart-loading" style="display:none;">불러오는 중...</div>
       <canvas id="stage-chart"></canvas>
     </div>
-    <div class="chart-sub-wrap" id="chart-wrap-ribbon" style="height:30px;margin-top:0;border-top:1px solid var(--border);"><canvas id="ribbon-chart"></canvas></div>
+    <div class="chart-sub-wrap" id="chart-wrap-ribbon" style="height:38px;margin-top:0;border-top:1px solid var(--border);"><canvas id="ribbon-chart"></canvas></div>
     <div class="chart-sub-wrap" id="chart-wrap-macd" style="margin-top:0;border-top:1px solid var(--border);"><canvas id="macd-chart"></canvas></div>
     <div class="chart-sub-label">삼선전환도 (x축은 독립 · 초록색=아직 안 깨진 진행중 라인)</div>
     <div class="chart-sub-wrap" id="chart-wrap-tlb" style="height:180px;"><canvas id="tlb-chart"></canvas></div>
     <div class="chart-sub-label">하이킨아시 (메인차트와 동기화됨)</div>
     <div class="chart-sub-wrap" id="chart-wrap-ha" style="height:180px;"><canvas id="ha-chart"></canvas></div>
   </div>
+  </div>
   <div style="font-family:'DM Mono',monospace;font-size:11px;color:var(--text3);margin-top:6px;">
-    차트를 좌우로 드래그(팬)하면 화면 오른쪽 끝 날짜 기준으로 스냅샷·삼선전환도가 자동으로 갱신돼요 · 특정 날짜를 정확히 보려면 클릭하세요 · 리본(가운데 띠)은 매수/매도구간 성립 구간이에요 (색상은 위 범례 참고)
+    차트를 좌우로 드래그(팬)하면 화면 오른쪽 끝 날짜 기준으로 스냅샷·삼선전환도가 자동으로 갱신돼요 · 특정 날짜를 정확히 보려면 클릭하세요 · 리본은 매수/매도구간 성립 구간이에요 · 리본 아래쪽 얇은 띠는 3선수렴(하늘=조정형/분홍=바닥형)이에요 (색상은 위 범례 참고)
+  </div>
+  </div>
+  <div id="pane-hts" style="display:none;">
+    <div class="hts-head">
+      <button class="btn primary" id="hts-addbtn" style="display:none;" onclick="htsAddCurrent()">+ 표에 추가</button>
+      <span style="font-size:12px;color:var(--text3);">종목을 클릭하거나 ↑↓ 키로 넘겨 보세요 · 위 입력창에 아무 종목이나 쳐도 바로 차트가 떠요</span>
+    </div>
+    <div class="hts-wrap">
+      <div class="hts-left" id="hts-list"></div>
+      <div class="hts-right"><div id="hts-chart-slot"></div></div>
+    </div>
   </div>
 </div>
 
@@ -219,11 +296,11 @@ const FIXED_STOCKS=[
 
 const STORAGE_KEY='screening_data';
 const CACHE_PREFIX='mstage_cache_';           /* market_index.html과 동일 OHLC 캐시 공유 */
-const RESULT_PREFIX='mstage_result_scr2_';     /* v2: 매수3단계/슈팅선/이격도 필드 추가 - 구캐시 자동무효화 위해 버전업 */
+const RESULT_PREFIX='mstage_result_scr4_';     /* v2: 매수3단계/슈팅선/이격도 필드 추가 - 구캐시 자동무효화 위해 버전업 */
 const CACHE_TTL=6*60*60*1000;
 const DAYS=['일','월','화','수','목','금','토'];
 const FIXED_COLS=['종목명','코드','스테이지','매수구간'];
-const DEFAULT_W={'종목명':150,'코드':100,'스테이지':130,'선발대':90,'조기매수':90,'매수':90,'매도선발대':100,'조기매도':90,'본격매도':90,'슈팅선':130,'5일이격':100,'20일이격':100,'5-20이격':100,'스프레드':100};
+const DEFAULT_W={'종목명':150,'코드':100,'스테이지':130,'선발대':90,'조기매수':90,'매수':90,'매도선발대':100,'조기매도':90,'본격매도':90,'슈팅선':130,'5일이격':100,'20일이격':100,'5-20이격':100,'스프레드':100,'3선수렴':130};
 
 let chartObj=null,macdChartObj=null,ribbonChartObj=null,haChartObj=null,tlbChartObj=null;
 let _syncedCharts=[];
@@ -259,7 +336,7 @@ function resetAllZoom(){
   _syncedCharts.forEach(ch=>{if(ch&&ch.resetZoom)ch.resetZoom();});
   if(_chartBars.length)scheduleAsOfUpdate(_chartBars.length-1);
 }
-let _chartBars=[],_chartCloses=[],_chartE5=[],_chartE20=[],_chartE40=[],_chartMacd1=[],_chartMacd2=[],_chartMacd3=[],_chartShoot=[],_chartStageFilled=[],_chartBuyZoneArr=[],_chartSellZoneArr=[],_chartAllLabels=[];
+let _chartBars=[],_chartCloses=[],_chartE5=[],_chartE20=[],_chartE40=[],_chartMacd1=[],_chartMacd2=[],_chartMacd3=[],_chartShoot=[],_chartStageFilled=[],_chartBuyZoneArr=[],_chartSellZoneArr=[],_chartConvArr=[],_chartAllLabels=[];
 let currentChartSym=null,currentChartName=null,currentChartTF='d';
 let dragSrc=-1;
 
@@ -290,13 +367,7 @@ function saveData(d){lss(STORAGE_KEY,JSON.stringify(d));if(window.fbSaveWithStat
 /* ============================================================
    캐시: OHLC (market_index.html과 동일 방식)
    ============================================================ */
-function getCache(sym,range){
-  const key=CACHE_PREFIX+sym+'_'+range;
-  const raw=ls(key);
-  if(!raw)return null;
-  try{const obj=JSON.parse(raw);if(Date.now()-obj.ts>CACHE_TTL)return null;return obj.data;}catch(e){return null;}
-}
-function setCache(sym,range,data){const key=CACHE_PREFIX+sym+'_'+range;try{lss(key,JSON.stringify({ts:Date.now(),data}));}catch(e){}}
+/* (v6) 일봉 원본 캐시는 아래 '야후 파이낸스 fetch' 구간의 압축 캐시로 대체 */
 
 function getResultCache(sym){
   const raw=ls(RESULT_PREFIX+cssSafe(sym));
@@ -307,51 +378,222 @@ function setResultCache(sym,data){try{lss(RESULT_PREFIX+cssSafe(sym),JSON.string
 function removeResultCache(sym){try{localStorage.removeItem(RESULT_PREFIX+cssSafe(sym));}catch(e){}}
 
 /* ============================================================
-   야후 파이낸스 fetch (프록시 경유) - market_index.html과 동일
+   야후 파이낸스 fetch (프록시 경유) + 일봉 저장소 (v7)
+   - 일봉 5년치를 브라우저 저장소(IndexedDB, 디스크)에 저장 → 다음부터는 새로 안 받음
+   - 오래된(30분↑) 데이터는 최근 1개월치만 받아 이어붙임(증분 업데이트) → 훨씬 가볍고 빠름
+   - 액면분할 등으로 과거 값이 달라졌으면 자동으로 5년치 전체 재수신
+   - 표(스크리닝)는 저장된 5년치 중 최근 3년만 계산에 사용, 결과값은 localStorage에 6시간 캐시
    ============================================================ */
+const SCR_YEARS=3;                     /* 스크리닝 계산용 일봉 기간(년) */
+const POOL_LIMIT=6;                    /* 동시 요청 수 제한 */
+const BAR_FRESH=30*60*1000;            /* 30분 이내면 저장된 일봉을 그대로 사용 */
+const FULL_REFRESH=7*864e5;            /* 7일마다 5년치 전체 재수신(수정주가 보정) */
+/* v8 예약: 파이썬이 미리 받아 GitHub에 올려둔 일봉 파일 경로(예: 'bars/'). 비어 있으면 사용 안 함 */
+const STATIC_BARS_BASE='';
+const _mem5={};                        /* 세션 메모리 캐시 {sym:{ts,bars}} */
+const _inflight={};                    /* 같은 종목 중복 처리 방지(표) */
+const _inflightBars={};                /* 같은 종목 중복 수신 방지(일봉) */
+
 async function fetchViaProxy(targetUrl,timeoutMs){
   const encoded=encodeURIComponent(targetUrl);
   const proxies=[
-    {url:`https://byahoo-proxy.cudylove.workers.dev/?url=${encoded}`,isRaw:true},
-    {url:`https://api.allorigins.win/raw?url=${encoded}`,isRaw:true},
-    {url:`https://api.allorigins.win/get?url=${encoded}`,isRaw:false},
+    {url:`https://byahoo-proxy.cudylove.workers.dev/?url=${encoded}`,isRaw:true,ms:timeoutMs},
+    {url:`https://api.allorigins.win/raw?url=${encoded}`,isRaw:true,ms:Math.min(timeoutMs,7000)},
+    {url:`https://api.allorigins.win/get?url=${encoded}`,isRaw:false,ms:Math.min(timeoutMs,7000)},
   ];
   for(let i=0;i<proxies.length;i++){
     try{
-      const res=await fetch(proxies[i].url,{signal:AbortSignal.timeout(timeoutMs)});
-      if(!res.ok)continue;
+      const res=await fetch(proxies[i].url,{signal:AbortSignal.timeout(proxies[i].ms)});
       const text=await res.text();
       let jsonText=text;
       if(!proxies[i].isRaw){
         try{const w=JSON.parse(text);if(w&&typeof w.contents==='string')jsonText=w.contents;}catch(e){}
       }
-      const parsed=JSON.parse(jsonText);
+      let parsed=null;
+      try{parsed=JSON.parse(jsonText);}catch(e){}
       if(parsed?.chart?.result?.[0])return parsed;
+      /* 야후가 '없는 종목'이라고 답했으면 다른 프록시를 더 시도해도 소용없음 → 즉시 중단(시장 .KS/.KQ 재시도를 빠르게) */
+      if(parsed?.chart?.error&&parsed.chart.error.code==='Not Found')return null;
     }catch(e){console.warn('프록시',i,'실패:',e.message);}
   }
   return null;
 }
 
-async function fetchDaily(sym){
-  const cached=getCache(sym,'5y');
-  if(cached)return cached;
-  const url=`https://query1.finance.yahoo.com/v8/finance/chart/${sym}?interval=1d&range=5y`;
+function parseYahooBars(parsed){
+  const result=parsed?.chart?.result?.[0];
+  if(!result)return null;
+  const ts=result.timestamp||[];
+  const q=result.indicators?.quote?.[0]||{};
+  const cl=q.close||[],op=q.open||[],hi=q.high||[],lo=q.low||[];
+  const bars=[];
+  for(let i=0;i<ts.length;i++){
+    const c=cl[i];
+    if(c==null)continue;
+    bars.push({t:ts[i]*1000,o:op[i]??c,h:hi[i]??c,l:lo[i]??c,c:c});
+  }
+  return bars.length?bars:null;
+}
+
+/* market_index.html이 만든 5년 캐시(구형식)가 신선하면 첫 수신 대신 재사용 */
+function readLegacy5y(sym,ttl){
+  const raw=ls(CACHE_PREFIX+sym+'_5y');
+  if(!raw)return null;
+  try{const o=JSON.parse(raw);if(Date.now()-o.ts>ttl)return null;return o.data;}catch(e){return null;}
+}
+function trimYears(bars,years){
+  if(!bars||!bars.length)return bars;
+  const cut=bars[bars.length-1].t-years*365.25*864e5;
+  return bars.filter(b=>b.t>=cut);
+}
+
+/* ---- 일봉 압축/해제 ---- */
+const r2=v=>Math.round(v*100)/100;
+function packBars(bars){return bars.map(b=>[Math.round(b.t/1000),r2(b.o),r2(b.h),r2(b.l),r2(b.c)]);}
+function unpackBars(a){return a?a.map(x=>({t:x[0]*1000,o:x[1],h:x[2],l:x[3],c:x[4]})):null;}
+
+/* ---- IndexedDB 저장소 (실패/미지원이면 메모리+네트워크로 동작) ---- */
+const IDB_NAME='scr_bars_db',IDB_STORE='bars';
+let _idbP=null;
+function idbOpen(){
+  if(_idbP)return _idbP;
+  _idbP=new Promise(function(resolve){
+    try{
+      const rq=indexedDB.open(IDB_NAME,1);
+      rq.onupgradeneeded=function(){rq.result.createObjectStore(IDB_STORE,{keyPath:'sym'});};
+      rq.onsuccess=function(){resolve(rq.result);};
+      rq.onerror=function(){resolve(null);};
+      rq.onblocked=function(){resolve(null);};
+    }catch(e){resolve(null);}
+  });
+  return _idbP;
+}
+async function idbGet(sym){
+  const db=await idbOpen();
+  if(!db)return null;
+  return new Promise(function(resolve){
+    try{
+      const rq=db.transaction(IDB_STORE,'readonly').objectStore(IDB_STORE).get(sym);
+      rq.onsuccess=function(){resolve(rq.result||null);};
+      rq.onerror=function(){resolve(null);};
+    }catch(e){resolve(null);}
+  });
+}
+async function idbPut(rec){
+  const db=await idbOpen();
+  if(!db)return false;
+  return new Promise(function(resolve){
+    try{
+      const tx=db.transaction(IDB_STORE,'readwrite');
+      tx.objectStore(IDB_STORE).put(rec);
+      tx.oncomplete=function(){resolve(true);};
+      tx.onerror=function(){resolve(false);};
+      tx.onabort=function(){resolve(false);};
+    }catch(e){resolve(false);}
+  });
+}
+
+/* ---- 미리 받아둔 일봉 파일(v8 예약) ---- */
+async function fetchStatic(sym){
+  if(!STATIC_BARS_BASE)return null;
   try{
-    const parsed=await fetchViaProxy(url,12000);
-    const result=parsed?.chart?.result?.[0];
-    if(!result)return null;
-    const timestamps=result.timestamp||[];
-    const q=result.indicators?.quote?.[0]||{};
-    const closes=q.close||[],opens=q.open||[],highs=q.high||[],lows=q.low||[];
-    const bars=[];
-    for(let i=0;i<timestamps.length;i++){
-      if(closes[i]==null)continue;
-      bars.push({t:timestamps[i]*1000,o:opens[i],h:highs[i],l:lows[i],c:closes[i]});
+    const res=await fetch(STATIC_BARS_BASE+encodeURIComponent(sym)+'.json',{cache:'no-cache'});
+    if(!res.ok)return null;
+    const a=await res.json();
+    const bars=unpackBars(Array.isArray(a)?a:a.d);
+    return bars&&bars.length?bars:null;
+  }catch(e){return null;}
+}
+
+/* ---- 수신 ---- */
+const YF='https://query1.finance.yahoo.com/v8/finance/chart/';
+async function fetchFull5(sym){
+  try{return parseYahooBars(await fetchViaProxy(YF+encodeURIComponent(sym)+'?interval=1d&range=5y',12000));}
+  catch(e){console.warn('fetch fail',sym,e);return null;}
+}
+async function fetchRecent(sym){
+  try{return parseYahooBars(await fetchViaProxy(YF+encodeURIComponent(sym)+'?interval=1d&range=1mo',8000));}
+  catch(e){return null;}
+}
+/* 저장된 일봉(old)에 최근 일봉(inc)을 이어붙임. 겹치는 과거 구간의 종가가 달라졌으면 null(→ 전체 재수신) */
+function mergeBars(old,inc){
+  const dayKey=function(t){return Math.floor(t/864e5);};
+  const map=new Map();
+  old.forEach(function(b){map.set(dayKey(b.t),b);});
+  const lastInc=dayKey(inc[inc.length-1].t);
+  for(let i=0;i<inc.length;i++){
+    const k=dayKey(inc[i].t);
+    const prev=map.get(k);
+    if(prev&&k<lastInc&&prev.c){
+      if(Math.abs(prev.c-inc[i].c)/prev.c>0.005)return null;   /* 액면분할·수정주가 등으로 과거 값이 변함 */
     }
-    if(!bars.length)return null;
-    setCache(sym,'5y',bars);
-    return bars;
-  }catch(e){console.warn('fetch fail',sym,e);return null;}
+    map.set(k,inc[i]);
+  }
+  const keys=Array.from(map.keys()).sort(function(a,b){return a-b;});
+  const merged=keys.map(function(k){return map.get(k);});
+  return trimYears(merged,5.1);
+}
+
+/* 일봉 5년치 가져오기: 메모리 → 디스크 저장소 → 증분 업데이트 → 전체 수신 */
+function getBars(sym,force){
+  if(_inflightBars[sym])return _inflightBars[sym];
+  const p=_getBars(sym,force).finally(function(){delete _inflightBars[sym];});
+  _inflightBars[sym]=p;
+  return p;
+}
+async function _getBars(sym,force){
+  const now=Date.now();
+  const m=_mem5[sym];
+  if(m&&!force&&now-m.ts<BAR_FRESH)return m.bars;
+  const rec=await idbGet(sym);
+  let bars=rec?unpackBars(rec.d):null;
+  if(bars&&bars.length&&!force&&now-rec.ts<BAR_FRESH){_mem5[sym]={ts:rec.ts,bars:bars};return bars;}
+  /* 저장본이 있으면 최근 1개월만 받아 이어붙임 */
+  if(bars&&bars.length&&rec&&now-(rec.full||0)<FULL_REFRESH){
+    const inc=await fetchRecent(sym);
+    if(inc){
+      const merged=mergeBars(bars,inc);
+      if(merged){
+        idbPut({sym:sym,ts:now,full:rec.full||now,d:packBars(merged)});
+        _mem5[sym]={ts:now,bars:merged};
+        return merged;
+      }
+    }else{
+      /* 네트워크 실패 → 저장된 일봉이라도 보여줌(없는 것보다 낫다) */
+      _mem5[sym]={ts:rec.ts,bars:bars};
+      return bars;
+    }
+  }
+  /* 처음이거나 분할 등으로 전체 재수신 필요 */
+  let full=null;
+  if(!force){const lg=readLegacy5y(sym,CACHE_TTL);if(lg&&lg.length)full=lg;}
+  if(!full)full=await fetchStatic(sym);
+  if(!full)full=await fetchFull5(sym);
+  if(full){
+    idbPut({sym:sym,ts:now,full:now,d:packBars(full)});
+    _mem5[sym]={ts:now,bars:full};
+    return full;
+  }
+  if(bars&&bars.length){_mem5[sym]={ts:rec?rec.ts:0,bars:bars};return bars;}
+  return null;
+}
+
+/* ---- 표(스크리닝)용: 최근 3년 / 차트용: 5년 ---- */
+async function fetchBars3(sym,force){
+  const b=await getBars(sym,force);
+  return b?trimYears(b,SCR_YEARS):null;
+}
+function fetchBars5(sym){return getBars(sym,false);}
+
+/* 동시 요청 수 제한 실행기 */
+async function runPool(items,limit,worker){
+  let idx=0;
+  const runners=Array.from({length:Math.min(limit,items.length)},async()=>{
+    while(idx<items.length){
+      const my=idx++;
+      try{await worker(items[my],my);}catch(e){console.warn('pool:',e);}
+    }
+  });
+  await Promise.all(runners);
 }
 
 function resample(dailyBars,mode){
@@ -523,6 +765,53 @@ function calcSellZoneArr(stagesFilled,macd1,macd2,macd3){
 }
 
 /* ============================================================
+   3선 수렴 판정 (v8)
+   붙음  : (5·20·40 EMA 최대-최소) / 종가 * 100 <= CONV_PCT
+   기울기: 20선·40선의 CONV_SLOPE_N봉 변화율(%)이 모두 0 이상(수평 이상)
+   구분  : 붙음 구간(연속)이 시작되기 직전 CONV_HIST_N봉 중 가장 많았던 스테이지
+           S1~S3 → '조정형'(정배열 후 조정), S4~S6 → '바닥형'(역배열 후 바닥 다지기)
+   반환  : 봉마다 null | '조정형' | '바닥형'  (붙음 AND 기울기 충족한 봉만 라벨)
+   ============================================================ */
+const CONV_PCT=3,CONV_SLOPE_N=5,CONV_HIST_N=10;
+const CONV_COLORS={'조정형':'#22d3ee','바닥형':'#f472b6'};
+function calcConvergenceArr(closes,e5,e20,e40,stageRaw){
+  const n=closes.length;
+  const out=new Array(n).fill(null);
+  const near=new Array(n).fill(false);
+  for(let i=0;i<n;i++){
+    if(e5[i]==null||e20[i]==null||e40[i]==null||!closes[i])continue;
+    const mx=Math.max(e5[i],e20[i],e40[i]),mn=Math.min(e5[i],e20[i],e40[i]);
+    near[i]=(mx-mn)/closes[i]*100<=CONV_PCT;
+  }
+  let runStart=-1,runType=null;
+  for(let i=0;i<n;i++){
+    if(!near[i]){runStart=-1;runType=null;continue;}
+    if(runStart<0){
+      runStart=i;
+      const cnt={};let best=null,bestN=0;
+      for(let j=Math.max(0,i-CONV_HIST_N);j<i;j++){
+        const st=stageRaw[j];
+        if(st==null)continue;
+        cnt[st]=(cnt[st]||0)+1;
+      }
+      /* 최다 스테이지, 동수면 더 최근 쪽 */
+      for(let j=i-1;j>=Math.max(0,i-CONV_HIST_N);j--){
+        const st=stageRaw[j];
+        if(st==null)continue;
+        if(cnt[st]>bestN){bestN=cnt[st];best=st;}
+      }
+      runType=best==null?null:(best<=3?'조정형':'바닥형');
+    }
+    if(runType==null||i<CONV_SLOPE_N)continue;
+    const a20=e20[i-CONV_SLOPE_N],a40=e40[i-CONV_SLOPE_N];
+    if(a20==null||a40==null||!a20||!a40)continue;
+    const s20=(e20[i]/a20-1)*100,s40=(e40[i]/a40-1)*100;
+    if(s20>=0&&s40>=0)out[i]=runType;
+  }
+  return out;
+}
+
+/* ============================================================
    종목 스크리닝 계산 (일봉 기준) - 스테이지/진입일/경과일수/매수·매도구간
    ============================================================ */
 function calcScreening(bars){
@@ -547,6 +836,7 @@ function calcScreening(bars){
   const sellZoneArr=calcSellZoneArr(stagesFilled,macd1,macd2,macd3);
   const activeBuyLabel=buyZoneArr[lastIdx]||null;
   const activeSellLabel=sellZoneArr[lastIdx]||null;
+  const convArr=calcConvergenceArr(closes,e5,e20,e40,stagesRaw);
 
   const fmtYMD=t=>{const d=new Date(t);return d.getFullYear().toString().slice(2)+'/'+pad(d.getMonth()+1)+'/'+pad(d.getDate());};
   const lastOccurrence=(zoneArr,label)=>{
@@ -586,6 +876,9 @@ function calcScreening(bars){
     stier1:lastOccurrence(sellZoneArr,'매도선발대'),
     stier2:lastOccurrence(sellZoneArr,'조기매도'),
     stier3:lastOccurrence(sellZoneArr,'본격매도'),
+    conv:convArr[lastIdx]||null,
+    convDate:(function(){for(let i=convArr.length-1;i>=0;i--){if(convArr[i])return fmtYMD(bars[i].t);}return null;})(),
+    convType:(function(){for(let i=convArr.length-1;i>=0;i--){if(convArr[i])return convArr[i];}return null;})(),
     shootLast:shootLast,shootPct:shootPct,
     gap5:gap5,gap20:gap20,gap5_20:gap5_20,gapSpread:gapSpread
   };
@@ -611,6 +904,14 @@ function renderTierCell(info,flag,tierName){
   const isNow=dateStr===info.lastBarDate;
   if(isNow)return `<span class="bz-badge" style="background:${color}33;color:${color};border-color:${color}88;">🟢 ${dateStr}</span>`;
   return `<span class="bz-badge" style="background:transparent;color:${color};border-color:${color}44;opacity:0.75;">${dateStr}</span>`;
+}
+function renderConvCell(info){
+  if(!info)return '<span class="stage-loading">-</span>';
+  if(!info.convDate)return '<span class="bz-none">-</span>';
+  const color=CONV_COLORS[info.convType]||'#22d3ee';
+  const isNow=info.convDate===info.lastBarDate;
+  if(isNow)return `<span class="bz-badge" style="background:${color}33;color:${color};border-color:${color}88;" title="오늘 붙음+기울기 충족">🟢 ${info.convType} ${info.convDate}</span>`;
+  return `<span class="bz-badge" style="background:transparent;color:${color};border-color:${color}44;opacity:0.75;" title="최근 발생일">${info.convType} ${info.convDate}</span>`;
 }
 function fmtNum(v,digits){return v==null?'-':v.toFixed(digits==null?2:digits);}
 function fmtPrice(v){return v==null?'-':Math.round(v).toLocaleString('ko-KR');}
@@ -646,7 +947,7 @@ function renderTable(){
   const FIXED_TH_LIST=[
     ['스테이지','스테이지(일봉)'],['선발대','선발대(S4)'],['조기매수','조기매수(S5)'],['매수','매수(S6)'],
     ['매도선발대','매도선발대(S1)'],['조기매도','조기매도(S2)'],['본격매도','본격매도(S3)'],
-    ['슈팅선','슈팅선 위/아래'],['5일이격','5일선-주가'],['20일이격','20일선-주가'],['5-20이격','5/20선'],['스프레드','5/20/40']
+    ['슈팅선','슈팅선 위/아래'],['5일이격','5일선-주가'],['20일이격','20일선-주가'],['5-20이격','5/20선'],['스프레드','5/20/40'],['3선수렴','3선수렴(붙음+기울기)']
   ];
   const fixedTh=FIXED_TH_LIST.map(([key,label])=>{
     const w=cw[key]||DEFAULT_W[key]||110;
@@ -665,6 +966,7 @@ function renderTable(){
   const tbody=document.getElementById('scr-tbody');
   tbody.innerHTML=data.stocks.map((stock,idx)=>{
     const cached=getResultCache(stock.sym);
+    stock={...stock,name:koName(stock.name,stock.sym)};
     const rh=(data.rowHeights||{})[idx]||null;
     const rhStyle=rh?`height:${rh}px;`:'';
     const wOf=k=>cw[k]||DEFAULT_W[k]||110;
@@ -698,6 +1000,7 @@ function renderTable(){
       <td id="scr-g20-${cssSafe(stock.sym)}" style="width:${wOf('20일이격')}px;${rhStyle}">${cached?fmtPct(cached.gap20):'<span class="stage-loading">-</span>'}</td>
       <td id="scr-g520-${cssSafe(stock.sym)}" style="width:${wOf('5-20이격')}px;${rhStyle}">${cached?fmtPct(cached.gap5_20):'<span class="stage-loading">-</span>'}</td>
       <td id="scr-gsp-${cssSafe(stock.sym)}" style="width:${wOf('스프레드')}px;${rhStyle}">${cached?fmtPct(cached.gapSpread):'<span class="stage-loading">-</span>'}</td>
+      <td id="scr-conv-${cssSafe(stock.sym)}" style="width:${wOf('3선수렴')}px;${rhStyle}">${renderConvCell(cached)}</td>
       ${memoTds}
       <td style="width:40px;${rhStyle}">${stock.fixed?'':`<span class="del-row-btn" onclick="deleteStockRow('${stock.sym}')">✕</span>`}</td>
     </tr>
@@ -719,9 +1022,11 @@ function updateStockSym(oldSym,newSym){
   const data=getData();
   const s=data.stocks.find(x=>x.sym===oldSym);
   if(!s)return;
-  if(data.stocks.find(x=>x.sym===newSym.trim())){showConfirm('이미 있는 종목코드');renderTable();return;}
-  const newSymTrim=newSym.trim();
+  const newSymTrim=normalizeSymInput(newSym.trim());
+  if(newSymTrim===oldSym){renderTable();return;}
+  if(data.stocks.find(x=>x.sym===newSymTrim)){showConfirm('이미 있는 종목코드');renderTable();return;}
   s.sym=newSymTrim;
+  s.name=koName(s.name,newSymTrim);
   if(data.memos[oldSym]){data.memos[newSymTrim]=data.memos[oldSym];delete data.memos[oldSym];}
   saveData(data);
   removeResultCache(oldSym);
@@ -736,19 +1041,6 @@ function updateMemo(el){
   if(!data.memos[sym])data.memos[sym]={};
   data.memos[sym][col]=el.innerHTML;
   saveData(data);
-}
-
-function addStockRow(){
-  const name=prompt('종목명 입력:');
-  if(!name||!name.trim())return;
-  const sym=prompt('종목코드 입력 (야후 파이낸스 티커, 예: 005930.KS, AAPL):');
-  if(!sym||!sym.trim())return;
-  const data=getData();
-  if(data.stocks.find(s=>s.sym===sym.trim())){showConfirm('이미 있는 종목코드');return;}
-  data.stocks.push({name:name.trim(),sym:sym.trim(),fixed:false});
-  saveData(data);
-  renderTable();
-  fetchOneScreening(sym.trim());
 }
 
 function deleteStockRow(sym){
@@ -787,7 +1079,7 @@ function deleteMemoCol(key){
   renderTable();
 }
 
-function showConfirm(msg){setStatus(msg);setTimeout(()=>setStatus(''),2500);}
+function showConfirm(msg){setStatus(msg);setTimeout(function(){const el=document.getElementById('status-bar');if(el&&el.textContent===msg)setStatus('');},2500);}
 
 /* ---- 행 드래그 순서변경 ---- */
 function rowDragStart(e,ri){dragSrc=ri;e.currentTarget.classList.add('dragging');}
@@ -870,7 +1162,7 @@ function updateRowCells(sym,result){
   const set=(id,html)=>{const el=document.getElementById(id);if(el)el.innerHTML=html;};
   if(!result){
     set('scr-d-'+s,'<span class="stage-loading" style="color:var(--neg);">데이터 없음</span>');
-    ['scr-t4-','scr-t5-','scr-t6-','scr-s1-','scr-s2-','scr-s3-','scr-shoot-','scr-g5-','scr-g20-','scr-g520-','scr-gsp-'].forEach(p=>set(p+s,'<span class="bz-none">-</span>'));
+    ['scr-t4-','scr-t5-','scr-t6-','scr-s1-','scr-s2-','scr-s3-','scr-shoot-','scr-g5-','scr-g20-','scr-g520-','scr-gsp-','scr-conv-'].forEach(p=>set(p+s,'<span class="bz-none">-</span>'));
     return;
   }
   set('scr-d-'+s,renderStageCell(result));
@@ -885,52 +1177,96 @@ function updateRowCells(sym,result){
   set('scr-g20-'+s,fmtPct(result.gap20));
   set('scr-g520-'+s,fmtPct(result.gap5_20));
   set('scr-gsp-'+s,fmtPct(result.gapSpread));
+  set('scr-conv-'+s,renderConvCell(result));
 }
 
-async function fetchOneScreening(sym){
-  const dailyBars=await fetchDaily(sym);
-  if(!dailyBars||!dailyBars.length){
-    updateRowCells(sym,null);
-    return null;
+async function fetchOneScreening(sym,force){
+  if(_inflight[sym])return _inflight[sym];
+  const p=_fetchOne(sym,force).finally(()=>{delete _inflight[sym];});
+  _inflight[sym]=p;
+  return p;
+}
+
+/* 코스피(.KS) ↔ 코스닥(.KQ) 반대 시장 티커 (6자리 코드 종목만) */
+function altSym(sym){
+  if(/^[0-9A-Za-z]{6}\.KS$/.test(sym))return sym.slice(0,6)+'.KQ';
+  if(/^[0-9A-Za-z]{6}\.KQ$/.test(sym))return sym.slice(0,6)+'.KS';
+  return null;
+}
+function replaceStockSym(oldSym,newSym){
+  const data=getData();
+  const s=data.stocks.find(x=>x.sym===oldSym);
+  if(!s)return false;
+  if(data.stocks.find(x=>x.sym===newSym))return false;
+  s.sym=newSym;
+  if(data.memos[oldSym]){data.memos[newSym]=data.memos[oldSym];delete data.memos[oldSym];}
+  saveData(data);
+  removeResultCache(oldSym);
+  renderTable();
+  return true;
+}
+
+async function _fetchOne(sym,force){
+  let useSym=sym;
+  let bars=await fetchBars3(useSym,force);
+  if(!bars){
+    /* 시장 구분이 틀렸을 수 있음(.KS ↔ .KQ) → 반대 시장으로 재시도, 성공하면 코드를 자동 교정 */
+    const alt=altSym(useSym);
+    if(alt){
+      const b2=await fetchBars3(alt,force);
+      if(b2&&replaceStockSym(useSym,alt)){useSym=alt;bars=b2;}
+    }
   }
-  const result=calcScreening(dailyBars);
-  if(!result){
-    updateRowCells(sym,null);
-    return null;
-  }
-  setResultCache(sym,result);
-  updateRowCells(sym,result);
+  if(!bars){updateRowCells(useSym,null);return null;}
+  const result=calcScreening(bars);
+  if(!result){updateRowCells(useSym,null);return null;}
+  setResultCache(useSym,result);
+  updateRowCells(useSym,result);
+  if(typeof _tab!=='undefined'&&_tab==='hts')renderHtsList();
   return result;
 }
 
+function clockStr(){return new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});}
+
+/* 전체 업데이트: 캐시를 무시하고 실제로 새로 받음 (동시 6개) */
 async function fetchAllScreening(){
   const data=getData();
-  setStatus('데이터 불러오는 중...');
+  const syms=data.stocks.map(s=>s.sym);
+  const total=syms.length;
+  const t0=Date.now();
+  let done=0,fail=0;
+  setStatus('전체 업데이트 중... (0/'+total+')');
+  await runPool(syms,POOL_LIMIT,async sym=>{
+    const r=await fetchOneScreening(sym,true);
+    if(!r)fail++;
+    done++;
+    setStatus('전체 업데이트 중... ('+done+'/'+total+')');
+  });
+  const sec=Math.round((Date.now()-t0)/100)/10;
+  setStatus('완료 ✓ '+clockStr()+' · '+total+'개'+(fail?' (실패 '+fail+'개)':'')+' · '+sec+'초');
+  const lu=document.getElementById('last-update');
+  if(lu)lu.textContent='업데이트 '+clockStr();
+}
+
+/* 결과 캐시가 없거나 만료된 종목만 받아옴 */
+async function fillMissing(){
+  const data=getData();
+  const need=data.stocks.filter(s=>!getResultCache(s.sym)).map(s=>s.sym);
+  if(!need.length){setStatus('완료 ✓ (캐시)');return;}
+  const total=need.length;
   let done=0;
-  const promises=data.stocks.map(stock=>
-    fetchOneScreening(stock.sym).then(()=>{
-      done++;
-      setStatus('데이터 불러오는 중... ('+done+'/'+data.stocks.length+')');
-    })
-  );
-  await Promise.all(promises);
-  setStatus('완료 ✓ '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}));
+  setStatus('종목 '+total+'개 불러오는 중... (0/'+total+')');
+  await runPool(need,POOL_LIMIT,async sym=>{
+    await fetchOneScreening(sym,false);
+    done++;
+    setStatus('종목 '+total+'개 불러오는 중... ('+done+'/'+total+')');
+  });
+  setStatus('완료 ✓');
 }
 
 async function loadInitial(){
-  renderTable();
-  const data=getData();
-
-  const cached=data.stocks.filter(s=>getResultCache(s.sym));
-  cached.forEach(stock=>{
-    updateRowCells(stock.sym,getResultCache(stock.sym));
-  });
-
-  const needFetch=data.stocks.filter(s=>!getResultCache(s.sym));
-  if(!needFetch.length){setStatus('완료 ✓ (캐시)');return;}
-  setStatus('신규 종목 '+needFetch.length+'개 불러오는 중...');
-  await Promise.all(needFetch.map(s=>fetchOneScreening(s.sym)));
-  setStatus('완료 ✓');
+  renderTable();   /* 캐시된 결과가 있으면 표에 즉시 표시됨 */
+  await fillMissing();
 }
 </script>
 <script>
@@ -941,13 +1277,12 @@ async function openChartPanel(sym,name){
   currentChartSym=sym;
   currentChartName=name;
   currentChartTF='d';
-  /* 차트 열 때는 그 종목만 캐시 무시하고 라이브로 새로 받아옴(6시간 캐시로 인한 오래된 값 방지) */
-  try{localStorage.removeItem(CACHE_PREFIX+sym+'_5y');}catch(e){}
+  /* v6: 30분 이내에 받아둔 일봉이 있으면 재사용(차트 열 때마다 5년치를 다시 받지 않음) */
   document.getElementById('chart-panel-title').textContent=name+' ('+sym+')';
   document.getElementById('chart-panel').classList.add('open');
   document.querySelectorAll('.tf-btn').forEach(b=>b.classList.remove('active'));
   document.getElementById('tf-d').classList.add('active');
-  document.getElementById('chart-panel').scrollIntoView({behavior:'smooth',block:'nearest'});
+  if(_tab==='table')document.getElementById('chart-panel').scrollIntoView({behavior:'smooth',block:'nearest'});
   await renderChart();
 }
 
@@ -983,7 +1318,7 @@ function snapshotAt(idx){
   const shootLast=_chartShoot[idx];
   const shootPct=(shootLast!=null&&price)?((price-shootLast)/shootLast*100):null;
   return{
-    idx,date:_chartAllLabels[idx],stage:_chartStageFilled[idx],buyZone:_chartBuyZoneArr[idx]||null,sellZone:_chartSellZoneArr[idx]||null,
+    idx,date:_chartAllLabels[idx],stage:_chartStageFilled[idx],buyZone:_chartBuyZoneArr[idx]||null,sellZone:_chartSellZoneArr[idx]||null,conv:_chartConvArr[idx]||null,
     shootPct,gap5,gap20,gap5_20,gapSpread
   };
 }
@@ -1006,6 +1341,7 @@ function showSnapshot(idx){
     `<span class="snap-chip">스테이지 ${s.stage||'-'}</span>`+
     tierChip('선발대',s.buyZone==='선발대')+tierChip('조기매수',s.buyZone==='조기매수')+tierChip('매수',s.buyZone==='매수')+
     tierChip('매도선발대',s.sellZone==='매도선발대')+tierChip('조기매도',s.sellZone==='조기매도')+tierChip('본격매도',s.sellZone==='본격매도')+
+    (s.conv?`<span class="snap-chip on" style="background:${CONV_COLORS[s.conv]}22;color:${CONV_COLORS[s.conv]};">3선수렴 ${s.conv} ✓</span>`:`<span class="snap-chip">3선수렴</span>`)+
     shootChip+
     fmtChip('5일선',s.gap5)+fmtChip('20일선',s.gap20)+fmtChip('5/20',s.gap5_20)+fmtChip('5/20/40',s.gapSpread);
   const resetBtn=document.getElementById('snap-reset-btn');
@@ -1122,7 +1458,9 @@ async function renderChart(){
   loadingEl.style.display='flex';
   loadingEl.textContent='불러오는 중...';
 
-  const dailyBars=await fetchDaily(currentChartSym);
+  const _mySym=currentChartSym;
+  const dailyBars=await fetchBars5(_mySym);
+  if(_mySym!==currentChartSym)return;   /* 그 사이 다른 종목으로 넘어갔으면 그리지 않음 */
   loadingEl.style.display='none';
 
   if(!dailyBars||!dailyBars.length){
@@ -1132,7 +1470,11 @@ async function renderChart(){
   }
 
   let bars=resample(dailyBars,currentChartTF);
-  if(currentChartTF==='d'&&bars.length>200)bars=bars.slice(bars.length-200);
+  /* v8: 3선수렴은 화면에 안 보이는 과거 이력(직전 스테이지)이 필요하므로 전체 구간으로 먼저 계산 */
+  const _allCl=bars.map(b=>b.c),_a5=calcEMA(_allCl,5),_a20=calcEMA(_allCl,20),_a40=calcEMA(_allCl,40);
+  const _convFull=calcConvergenceArr(_allCl,_a5,_a20,_a40,_allCl.map((_,i)=>classifyStage(_a5[i],_a20[i],_a40[i])));
+  let _convOff=0;
+  if(currentChartTF==='d'&&bars.length>200){_convOff=bars.length-200;bars=bars.slice(_convOff);}
 
   const closes=bars.map(b=>b.c);
   const ema5=calcEMA(closes,5),ema20=calcEMA(closes,20),ema40=calcEMA(closes,40);
@@ -1144,6 +1486,7 @@ async function renderChart(){
   const stageFilled=stageRaw.map(s=>{if(s!==null)lastS=s;return lastS;});
   const buyZoneArr=calcBuyZoneArr(stageFilled,macd1,macd2,macd3);
   const sellZoneArr=calcSellZoneArr(stageFilled,macd1,macd2,macd3);
+  const convArr=_convFull.slice(_convOff);   /* 전체 구간으로 계산한 뒤 화면 구간만 사용 */
 
   function fmtDate(b){const d=new Date(b.t);return String(d.getFullYear()).slice(2)+'/'+String(d.getMonth()+1).padStart(2,'0')+'/'+String(d.getDate()).padStart(2,'0');}
   const allLabels=bars.map(b=>fmtDate(b));
@@ -1170,7 +1513,7 @@ async function renderChart(){
   /* 스냅샷/클릭용 전역 데이터 저장 */
   _chartBars=bars;_chartCloses=closes;_chartE5=ema5;_chartE20=ema20;_chartE40=ema40;
   _chartMacd1=macd1;_chartMacd2=macd2;_chartMacd3=macd3;_chartShoot=shootArr;
-  _chartStageFilled=stageFilled;_chartBuyZoneArr=buyZoneArr;_chartSellZoneArr=sellZoneArr;_chartAllLabels=allLabels;
+  _chartStageFilled=stageFilled;_chartBuyZoneArr=buyZoneArr;_chartSellZoneArr=sellZoneArr;_chartConvArr=convArr;_chartAllLabels=allLabels;
   showSnapshot(bars.length-1);
 
   /* ---- 메인 차트: 스테이지 배경 + 매수구간 테두리 ---- */
@@ -1309,6 +1652,25 @@ async function renderChart(){
       for(let i=0;i<=combinedZoneArr.length;i++){
         const s=i<combinedZoneArr.length?(combinedZoneArr[i]||null):null;
         if(s!==prev){if(prev!==null)flush(gs,i,prev);gs=i;prev=s;}
+      }
+      /* v8: 3선수렴 띠 - 리본 아래쪽 7px (조정형=하늘색, 바닥형=분홍) */
+      const stripH=7,sTop=bottom-stripH;
+      let pc=null,cs=0;
+      const flushC=(s0,e0,t)=>{
+        if(!t)return;
+        const x0=x.getPixelForValue(s0),x1=e0<convArr.length?x.getPixelForValue(e0):right;
+        c.fillStyle=(CONV_COLORS[t]||'#22d3ee');
+        c.fillRect(x0,sTop,Math.max(2,x1-x0),stripH);
+        if(x1-x0>=30){
+          c.fillStyle='#0c0c0e';
+          c.font='bold 8px DM Mono,monospace';
+          c.textAlign='center';
+          c.fillText(t==='조정형'?'수렴·조정':'수렴·바닥',x0+(x1-x0)/2,bottom-1);
+        }
+      };
+      for(let i=0;i<=convArr.length;i++){
+        const t=i<convArr.length?(convArr[i]||null):null;
+        if(t!==pc){if(pc!==null)flushC(cs,i,pc);cs=i;pc=t;}
       }
       c.restore();
     }
@@ -1456,11 +1818,372 @@ async function renderChart(){
 }
 </script>
 <script>
+const KR_DICT=[["3S","060310",1,"삼에스코리아"],["AJ네트웍스","095570",0],["AK홀딩스","006840",0],["APS","054620",1,"에이피에스"],["APS이노베이션","079810",1],["AP시스템","265520",1,"에이피시스템"],["AP위성","211270",1,"에이피위성"],["BGF","027410",0],["BGF리테일","282330",0],["BGF에코머티리얼즈","126600",1,"비지에프에코머티리얼즈"],["BNK금융지주","138930",0],["BYC","001460",0],["BYC우","001465",0,"BYC1우선주"],["CG인바이츠","083790",1,"씨지인바이츠"],["CJ","001040",0],["CJ CGV","079160",0,"씨제이씨지브이"],["CJ ENM","035760",1,"씨제이이엔엠"],["CJ 바이오사이언스","311690",1,"씨제이바이오사이언스"],["CJ4우(전환)","00104K",0,"CJ4우선주(전환)"],["CJ대한통운","000120",0,"씨제이대한통운"],["CJ씨푸드","011150",0],["CJ우","001045",0,"CJ1우선주"],["CJ제일제당","097950",0,"씨제이제일제당 주식회사"],["CJ제일제당 우","097955",0,"씨제이제일제당 주식회사 1우선주"],["CJ프레시웨이","051500",1,"씨제이프레시웨이"],["CMG제약","058820",1],["CNT85","056730",1,"씨앤티85"],["CR홀딩스","000480",0,"시알홀딩스"],["CS","065770",1,"씨에스"],["CSA 코스믹","083660",1,"씨에스에이코스믹"],["CS홀딩스","000590",0],["DB","012030",0,"DB Inc."],["DB금융스팩12호","477760",1,"디비금융제12호기업인수목적"],["DB손해보험","005830",0],["DB증권","016610",0],["DB하이텍","000990",0],["DGI","099520",1,"디지아이티엑스"],["DH오토넥스","000300",0,"디에이치오토넥스"],["DH오토리드","290120",1,"디에이치오토리드"],["DH오토웨어","025440",1,"디에이치오토웨어"],["DI동일","001530",0],["DKME","015590",0,"디케이엠이"],["DL","000210",0],["DL우","000215",0,"DL1우선주"],["DL이앤씨","375500",0],["DL이앤씨2우(전환)","37550L",0,"DL이앤씨2우선주(전환)"],["DL이앤씨우","37550K",0,"DL이앤씨1우선주"],["DMS","068790",1,"디엠에스"],["DN오토모티브","007340",0,"디엔오토모티브"],["DRB동일","004840",0,"디알비동일"],["DSC인베스트먼트","241520",1,"디에스씨인베스트먼트"],["DSR","155660",0],["DSR제강","069730",0],["DS단석","017860",0],["DXVX","180400",1,"디엑스앤브이엑스"],["DYP","092780",0,"디와이피"],["E1","017940",0],["E8","418620",1,"이에이트"],["EDGC","245620",1,"이원다이애그노믹스"],["EG","037370",1,"이지"],["ESR켄달스퀘어리츠","365550",0],["ES큐브","050120",1],["F&F","383220",0],["F&F홀딩스","007700",0],["FSN","214270",1,"에프에스엔"],["GC메디아이","032620",1],["GH신소재","130500",1,"지에이치신소재"],["GKL","114090",0,"그랜드코리아레저"],["GMI벤처","019570",1,"지엠아이벤처"],["GRT","900290",1,"그레이트리치과기유한공사"],["GS","078930",0],["GST","083450",1,"글로벌스탠다드테크놀로지"],["GS건설","006360",0],["GS글로벌","001250",0,"지에스글로벌"],["GS리테일","007070",0,"지에스리테일"],["GS우","078935",0,"GS1우선주"],["GS피앤엘","499790",0,"지에스피앤엘"],["HB솔루션","297890",1,"에이치비솔루션"],["HB인베스트먼트","440290",1,"에이치비인베스트먼트"],["HB테크놀러지","078150",1,"에이치비테크놀러지"],["HC보광산업","225530",1,"에이치씨보광산업"],["HC홈센타","060560",1,"에이치씨홈센타"],["HDC","012630",0],["HDC랩스","039570",0,"에이치디씨랩스"],["HDC현대EP","089470",0,"에이치디씨현대이피"],["HD건설기계","267270",0,"에이치디건설기계"],["HD한국조선해양","009540",0,"에이치디한국조선해양"],["HD현대","267250",0,"에이치디현대"],["HD현대마린솔루션","443060",0,"에이치디현대마린솔루션"],["HD현대마린엔진","071970",0,"에이치디현대마린엔진"],["HD현대에너지솔루션","322000",0,"에이치디현대에너지솔루션"],["HD현대일렉트릭","267260",0,"에이치디현대일렉트릭"],["HD현대중공업","329180",0,"에이치디현대중공업"],["HEM파마","376270",1,"에이치이엠파마"],["HJ중공업","097230",0],["HK이노엔","195940",1,"에이치케이이노엔"],["HL D&I","014790",0],["HLB","028300",1,"에이치엘비"],["HLB글로벌","003580",0,"에이치엘비글로벌"],["HLB바이오스텝","278650",1,"에이치엘비바이오스텝"],["HLB생명과학","067630",1,"에이치엘비생명과학"],["HLB이노베이션","024850",1],["HLB제넥스","187420",1,"에이치엘비제넥스"],["HLB제약","047920",1,"에이치엘비제약"],["HLB테라퓨틱스","115450",1,"에이치엘비테라퓨틱스"],["HLB파나진","046210",1,"에이치엘비파나진"],["HLB펩","196300",1,"에이치엘비펩"],["HL만도","204320",0],["HL홀딩스","060980",0],["HMM","011200",0,"에이치엠엠"],["HPSP","403870",1,"에이치피에스피"],["HRS","036640",1,"에이치알에스"],["HS애드","035000",0],["HS화성","002460",0,"에이치에스화성"],["HS효성","487570",0,"에이치에스효성"],["HS효성첨단소재","298050",0,"에이치에스효성첨단소재"],["HT로보틱스","396300",1,"에이치티로보틱스"],["IBKS제24호스팩","469480",1,"아이비케이에스제24호기업인수목적"],["IBKS제25호스팩","0099X0",1,"아이비케이에스제25호기업인수목적"],["INVENI","015360",0],["IPARK현대산업개발","294870",0,"아이파크현대산업개발"],["ISC","095340",1,"아이에스시"],["JB금융지주","175330",0],["JTC","950170",1,"제이티씨"],["JW생명과학","234080",0],["JW신약","067290",1,"제이더블유신약"],["JW중외제약","001060",0],["JW중외제약2우B","001067",0,"JW중외제약2우선주(신형)"],["JW중외제약우","001065",0,"JW중외제약1우선주"],["JW홀딩스","096760",0],["JYP Ent.","035900",1,"제이와이피엔터테인먼트"],["KBG","318000",1,"케이비지"],["KBI동양철관","008970",0,"케이비아이동양철관"],["KBI메탈","024840",1,"케이비아이메탈"],["KB금융","105560",0,"KB금융지주"],["KB발해인프라","415640",0,"케이비발해인프라투융자회사"],["KB스타리츠","432320",0],["KB오토시스","024120",1],["KB제29호스팩","478390",1,"케이비제29호기업인수목적"],["KB제30호스팩","486630",1,"케이비제30호기업인수목적"],["KB제31호스팩","492220",1,"케이비제31호기업인수목적"],["KB제32호스팩","0037T0",1,"케이비제32호기업인수목적"],["KB제33호스팩","0072Z0",1,"케이비제33호기업인수목적"],["KB제34호스팩","0209J0",1,"케이비제34호기업인수목적"],["KCC","002380",0,"주식회사케이씨씨"],["KCC건설","021320",1,"케이씨씨건설"],["KCC글라스","344820",0,"케이씨씨글라스"],["KCTC","009070",0],["KC그린홀딩스","009440",0,"케이씨그린홀딩스"],["KC코트렐","119650",0,"케이씨코트렐"],["KD","044180",1],["KEC","092220",0,"케이이씨"],["KG모빌리티","003620",0],["KG모빌리티플랫폼","381970",0,"케이지모빌리티플랫폼"],["KG스틸","016380",0],["KG에코솔루션","151860",1,"케이지에코솔루션"],["KG이니시스","035600",1,"케이지이니시스"],["KG케미칼","001390",0],["KG파이낸셜","046440",1],["KH바텍","060720",1,"케이에이치바텍"],["KISCO홀딩스","001940",0],["KNN","058400",1,"케이엔엔"],["KPX케미칼","025000",0],["KPX홀딩스","092230",0],["KSS해운","044450",0,"케이에스에스 해운"],["KS인더스트리","101000",1,"케이에스인더스트리"],["KT","030200",0,"케이티"],["KT&G","033780",0,"케이티앤지"],["KTcs","058850",0,"케이티씨에스"],["KTis","058860",0,"케이티아이에스"],["KT나스미디어","089600",1,"케이티나스미디어"],["KT밀리의서재","418470",1,"케이티밀리의서재"],["KT지니뮤직","043610",1,"케이티지니뮤직"],["KX","122450",1,"케이엑스이노베이션"],["KX하이텍","052900",1,"케이엑스하이텍"],["KZ정밀","036560",1,"케이젯정밀"],["LB세미콘","061970",1,"엘비세미콘"],["LB인베스트먼트","309960",1,"엘비인베스트먼트"],["LF","093050",0],["LG","003550",0],["LG디스플레이","034220",0],["LG생활건강","051900",0],["LG생활건강우","051905",0,"LG생활건강1우선주"],["LG씨엔에스","064400",0,"엘지씨엔에스"],["LG에너지솔루션","373220",0],["LG우","003555",0,"LG1우선주"],["LG유플러스","032640",0],["LG이노텍","011070",0],["LG전자","066570",0],["LG전자우","066575",0,"LG전자1우선주"],["LG헬로비전","037560",0,"엘지헬로비전"],["LG화학","051910",0],["LG화학우","051915",0,"LG화학1우선주"],["LIG디펜스앤에어로스페이스","079550",0],["LIG아큐버","073490",1],["LK삼양","225190",1,"엘케이삼양"],["LS","006260",0],["LS ELECTRIC","010120",0],["LSK아이로봇","091970",1],["LS네트웍스","000680",0],["LS마린솔루션","060370",1,"엘에스마린솔루션"],["LS머트리얼즈","417200",1,"엘에스머트리얼즈"],["LS에코에너지","229640",0],["LS증권","078020",1,"엘에스증권"],["LS티라유텍","322180",1,"엘에스티라유텍"],["LX세미콘","108320",0],["LX인터내셔널","001120",0],["LX하우시스","108670",0,"엘엑스하우시스"],["LX하우시스우","108675",0,"엘엑스하우시스1우선주"],["LX홀딩스","383800",0,"엘엑스홀딩스"],["LX홀딩스1우","38380K",0,"엘엑스홀딩스1우선주"],["M83","476080",1,"엠83"],["MDS스피어","009810",0],["MDS테크","086960",1],["MH머트리얼즈","001080",0,"엠에이치머트리얼즈"],["MH에탄올","023150",0],["MSDI","123010",1,"엠에스디아이"],["NAVER","035420",0],["NC","036570",0,"엔씨"],["NEW","160550",1,"넥스트엔터테인먼트월드"],["NE능률","053290",1,"엔이능률"],["NHN","181710",0],["NHN KCP","060250",1,"엔에이치엔케이씨피"],["NHN벅스","104200",1,"엔에이치엔벅스"],["NH농우바이오","054050",1],["NH올원리츠","400760",0,"엔에이치올원리츠"],["NH투자증권","005940",0,"엔에이치투자증권"],["NH투자증권우","005945",0,"엔에이치투자증권1우선주"],["NH프라임리츠","338100",0],["NICE","034310",0],["NICE인프라","063570",1],["NICE평가정보","030190",0,"나이스평가정보"],["NI스틸","008260",0],["NPC","004250",0],["NPC우","004255",0,"NPC1우선주"],["OCI","456040",0],["OCI홀딩스","010060",0,"오씨아이홀딩스"],["PI첨단소재","178920",0,"피아이첨단소재"],["PKC","001340",0,"피케이씨"],["PN풍년","024940",1,"피엔풍년"],["POSCO홀딩스","005490",0,"포스코홀딩스"],["PS일렉트로닉스","332570",1,"피에스일렉트로닉스"],["RFHIC","218410",1,"알에프에이치아이씨"],["RF머트리얼즈","327260",1,"알에프머트리얼즈"],["RF시스템즈","474610",1,"알에프시스템즈"],["S&K글로벌","091340",1,"에스앤케이글로벌"],["S-Oil","010950",0],["S-Oil우","010955",0,"S-Oil1우선주"],["SAMG엔터","419530",1,"에스에이엠지엔터테인먼트"],["SBI인베스트먼트","019550",1,"에스비아이인베스트먼트"],["SBS","034120",0,"에스비에스"],["SB성보","003080",0,"에스비성보"],["SCL사이언스","246960",1,"에스씨엘사이언스"],["SDN","099220",1,"에스디엔"],["SFA","056190",1,"에스에프에이"],["SFA넥셀","222080",1],["SFA반도체","036540",1,"에스에프에이반도체"],["SG","255220",1,"에스지이"],["SG&G","040610",1,"에스지엔지"],["SGA솔루션즈","184230",1,"에스지에이 솔루션즈"],["SGC E&C","016250",1,"에스지씨이앤씨"],["SGC에너지","005090",0],["SG글로벌","001380",0],["SG세계물산","004060",0,"에스지세계물산"],["SHD","001770",0],["SH에너지화학","002360",0],["SIMPAC","009160",0],["SJG세종","033530",0,"에스제이지세종"],["SJM","123700",0],["SJM홀딩스","025530",0],["SK","034730",0],["SKAI","357880",1,"스카이월드와이드"],["SKC","011790",0],["SK가스","018670",0],["SK네트웍스","001740",0],["SK디스커버리","006120",0,"에스케이디스커버리"],["SK디스커버리우","006125",0,"에스케이디스커버리1우선주"],["SK디앤디","210980",0],["SK리츠","395400",0],["SK바이오사이언스","302440",0,"에스케이바이오사이언스"],["SK바이오팜","326030",0,"에스케이바이오팜"],["SK스퀘어","402340",0],["SK아이이테크놀로지","361610",0],["SK오션플랜트","100090",0],["SK우","03473K",0,"SK1우선주"],["SK이노베이션","096770",0],["SK이노베이션우","096775",0,"SK이노베이션 1우선주"],["SK이터닉스","475150",0,"에스케이이터닉스"],["SK증권","001510",0],["SK증권우","001515",0,"SK증권1우선주"],["SK케미칼","285130",0],["SK케미칼우","28513K",0,"SK케미칼1우선주"],["SK텔레콤","017670",0],["SK하이닉스","000660",0,"에스케이하이닉스"],["SM C&C","048550",1,"에스엠컬처앤콘텐츠"],["SM Life Design","063440",1,"에스엠라이프디자인그룹"],["SNT다이내믹스","003570",0],["SNT모티브","064960",0],["SNT에너지","100840",0],["SNT홀딩스","036530",0],["SOOP","067160",1,"숲"],["SP삼화","000390",0,"에스피삼화"],["STX","011810",0],["STX그린로지스","465770",0],["STX엔진","077970",0],["SUN&L","002820",0,"선앤엘"],["SV인베스트먼트","289080",1,"에스브이인베스트먼트"],["SYTS","002170",0,"에스와이티에스"],["SY동아","041930",1],["TBH글로벌","084870",0],["TCC스틸","002710",0],["THE E&M","089230",1,"더이앤엠"],["TJ미디어","032540",1,"티제이미디어"],["TKG휴켐스","069260",0,"티케이지휴켐스"],["TP","007980",0,"티피"],["TPC로보틱스","048770",1],["TS인베스트먼트","246690",1,"티에스인베스트먼트"],["TS트릴리온","317240",1,"티에스트릴리온"],["TYM","002900",0,"티와이엠"],["WISCOM","024070",0],["YBM넷","057030",1,"와이비엠넷"],["YG PLUS","037270",0,"와이지플러스"],["YTN","040300",1,"와이티엔"],["YW","051390",1,"와이더블유"],["iMBC","052220",1,"아이엠비씨"],["iM금융지주","139130",0,"아이엠금융지주"],["가비아","079940",1],["가온그룹","078890",1],["가온전선","000500",0],["가온칩스","399720",1],["감성코퍼레이션","036620",1],["강남제비스코","000860",0],["강동씨앤엘","198440",1],["강스템바이오텍","217730",1],["강원랜드","035250",0],["강원에너지","114190",1],["갤럭시아머니트리","094480",1],["갤럭시아에스엠","011420",0],["경남스틸","039240",1],["경남제약","053950",1],["경농","002100",0],["경동나비엔","009450",0],["경동도시가스","267290",0],["경동인베스트","012320",0],["경동제약","011040",1],["경방","000050",0],["경보제약","214390",0],["경인양행","012610",0],["경창산업","024910",1],["계룡건설","013580",0,"계룡건설산업"],["계양전기","012200",0],["계양전기우","012205",0,"계양전기1우선주"],["고려산업","002140",0],["고려신용정보","049720",1],["고려아연","010130",0],["고려제강","002240",0],["고려제약","014570",1],["고바이오랩","348150",1],["고스트스튜디오","950190",1],["고영","098460",1,"고영테크놀러지"],["골드앤에스","035290",1],["골프존","215000",1],["골프존홀딩스","121440",1],["광동제약","009290",0],["광명전기","017040",0],["광무","029480",1],["광전자","017900",0],["광주신세계","037710",0],["광진실업","026910",1],["교보16호스팩","482520",1,"교보16호기업인수목적"],["교보17호스팩","489210",1,"교보17호기업인수목적"],["교보18호스팩","0041B0",1,"교보18호기업인수목적"],["교보19호스팩","0098T0",1,"교보19호기업인수목적"],["교보20호스팩","0132G0",1,"교보20호기업인수목적"],["교보증권","030610",0],["교촌에프앤비","339770",0],["구영테크","053270",1],["국도화학","007690",0],["국보디자인","066620",1],["국순당","043650",1],["국영지앤엠","006050",1],["국일신동","060480",1],["국전","307750",1],["국제약품","002720",0],["그래디언트","035080",1],["그래피","318060",1],["그리드위즈","453450",1],["그리티","204020",1],["그린광학","0015G0",1],["그린리소스","402490",1],["그린생명과학","114450",1],["그린케미칼","083420",0],["그린플러스","186230",1],["극동유화","014530",0],["글로벌에스엠","900070",1,"글로벌에스엠테크리미티드"],["글로벌테크놀로지","486510",1],["글로벌텍스프리","204620",1],["글로본","019660",1],["금강공업","014280",0],["금강공업우","014285",0,"금강공업1우선주"],["금강철강","053260",1],["금비","008870",0],["금양","001570",0],["금양그린파워","282720",1],["금호건설","002990",0],["금호건설우","002995",0,"금호건설1우선주"],["금호석유화학","011780",0],["금호석유화학우","011785",0,"금호석유화학1우선주"],["금호에이치티","214330",0],["금호전기","001210",0],["금호타이어","073240",0],["금화피에스시","036190",1],["기가레인","049080",1],["기가비스","420770",1],["기도산업","282620",1],["기산텔레콤","035460",1],["기신정기","092440",0],["기아","000270",0],["기업은행","024110",0,"중소기업은행"],["까뮤이앤씨","013700",0],["깨끗한나라","004540",0],["깨끗한나라우","004545",0,"깨끗한나라1우선주"],["꿈비","407400",1],["나노","187790",1],["나노신소재","121600",1],["나노실리칸첨단소재","286750",1],["나노씨엠에스","247660",1],["나노엔텍","039860",1],["나노팀","417010",1],["나라셀라","405920",1],["나라스페이스테크놀로지","478340",1],["나라엠앤디","051490",1],["나래나노텍","137080",1],["나무AX","242040",1,"나무에이엑스"],["나무가","190510",1],["나우IB","293580",1,"나우아이비캐피탈"],["나우로보틱스","459510",1],["나이벡","138610",1],["나이스디앤비","130580",1],["나이스정보통신","036800",1],["나인앤컴퍼니","366030",1],["나인테크","267320",1],["남광토건","001260",0],["남선알미늄","008350",0],["남선알미우","008355",0,"남선알미늄1우선주"],["남성","004270",0],["남양유업","003920",0],["남양유업우","003925",0,"남양유업1우선주"],["남해화학","025860",0],["남화산업","111710",1],["남화토건","091590",1],["내츄럴엔도텍","168330",1],["네오리진","094860",1],["네오뷰","0218L0",1],["네오사피엔스","0161M0",1],["네오셈","253590",1],["네오오토","212560",1],["네오위즈","095660",1],["네오위즈홀딩스","042420",1],["네오이뮨텍","950220",1],["네오크레마","311390",1],["네오티스","085910",1],["네오팜","092730",1],["네이블","153460",1],["네이처셀","007390",1],["네패스","033640",1],["네패스아크","330860",1],["넥사다이내믹스","351320",1],["넥센","005720",0],["넥센우","005725",0,"넥센1우선주"],["넥센타이어","002350",0],["넥센타이어1우B","002355",0,"넥센타이어1우선주(신형)"],["넥스아이","493410",1],["넥스턴앤롤코리아","089140",1],["넥스트바이오메디컬","389650",1],["넥스트아이","137940",1],["넥스트칩","396270",1],["넥스틴","348210",1],["넥스틸","092790",0],["넥슨게임즈","225570",1],["넥써쓰","205500",1],["넵튠","217270",1],["넷마블","251270",0],["노랑풍선","104620",1],["노루페인트","090350",0],["노루페인트우","090355",0,"노루페인트 1우선주"],["노루홀딩스","000320",0],["노루홀딩스우","000325",0,"노루홀딩스1우선주"],["노머스","473980",1],["노바렉스","194700",1],["노바텍","285490",1],["노브랜드","145170",1],["노을","376930",1],["노타","486990",1],["녹십자","006280",0],["녹십자엠에스","142280",1],["녹십자웰빙","234690",1],["녹십자홀딩스","005250",0],["녹십자홀딩스2우","005257",0,"녹십자홀딩스2우선주(신형)"],["농심","004370",0],["농심홀딩스","072710",0],["누리플랜","069140",1],["누리플렉스","040160",1],["누보","332290",1],["뉴로메카","348340",1],["뉴로핏","380550",1],["뉴보텍","060260",1],["뉴엔AI","463020",1,"뉴엔에이아이"],["뉴온","123840",1],["뉴인텍","012340",1],["뉴키즈온","462310",1],["뉴트리","270870",1],["뉴파워프라즈마","144960",1],["뉴프렉스","085670",1],["니어스랩","417030",1],["다날","064260",1],["다보링크","340360",1],["다산네트웍스","039560",1],["다산디엠씨","208860",1],["다산솔루에타","154040",1],["다스코","058730",0],["다올투자증권","030210",0],["다우기술","023590",0],["다우데이타","032190",1],["다원넥스뷰","323350",1],["다원시스","068240",1],["다이나맥","000040",0],["다이나믹디자인","145210",0],["다이나믹솔루션","290660",1],["달바글로벌","483650",0],["닷밀","464580",1],["대교","019680",0],["대교우B","019685",0,"대교우선주(신형)"],["대구백화점","006370",0],["대덕","008060",0],["대덕1우","00806K",0,"대덕1우선주"],["대덕전자","353200",0],["대덕전자1우","35320K",0,"대덕전자우선주"],["대동","000490",0],["대동금속","020400",1],["대동기어","008830",1],["대동스틸","048470",1],["대륙제관","004780",1],["대림바스","005750",0],["대림제지","017650",1],["대림통상","006570",0],["대명에너지","389260",1],["대모","317850",1,"대모엔지니어링"],["대보마그네틱","290670",1],["대봉엘에스","078140",1],["대산F&B","065150",1,"대산에프앤비"],["대상","001680",0],["대상우","001685",0,"대상1우선주"],["대상홀딩스","084690",0],["대상홀딩스우","084695",0,"대상홀딩스 1우선주"],["대성미생물","036480",1,"대성미생물연구소"],["대성산업","128820",0],["대성에너지","117580",0],["대성창투","027830",1,"대성창업투자"],["대성하이텍","129920",1],["대성홀딩스","016710",0],["대신밸런스제19호스팩","482690",1,"대신밸런스제19호기업인수목적"],["대신밸런스제20호스팩","0134X0",1,"대신밸런스제20호기업인수목적"],["대신밸류리츠","0030R0",0,"대신밸류리츠위탁관리부동산투자회사"],["대신정보통신","020180",1],["대신증권","003540",0],["대신증권2우B","003547",0,"대신증권2우선주(신형)"],["대신증권우","003545",0,"대신증권1우선주"],["대아티아이","045390",1],["대양금속","009190",0],["대양전기공업","108380",1],["대영포장","014160",0],["대우건설","047040",0],["대웅","003090",0],["대웅제약","069620",0],["대원","007680",1],["대원강업","000430",0],["대원미디어","048910",1],["대원산업","005710",1],["대원전선","006340",0],["대원전선우","006345",0,"대원전선1우선주"],["대원제약","003220",0],["대원화성","024890",0],["대정화금","120240",1],["대주산업","003310",1],["대주전자재료","078600",1],["대진첨단소재","393970",1],["대창","012800",0],["대창단조","015230",0],["대창솔루션","096350",1],["대창스틸","140520",1],["대한과학","131220",1],["대한광통신","010170",1],["대한뉴팜","054670",1],["대한방직","001070",0],["대한약품","023910",1,"대한약품공업"],["대한유화","006650",0],["대한전선","001440",0],["대한제강","084010",0],["대한제당","001790",0],["대한제당우","001795",0,"대한제당1우선주"],["대한제분","001130",0],["대한조선","439260",0],["대한항공","003490",0],["대한항공우","003495",0,"대한항공1우선주"],["대한해운","005880",0],["대한화섬","003830",0],["대현","016090",0],["대호에이엘","069460",0],["대호특수강","021040",1],["대호특수강우","021045",1,"대호특수강1우선주"],["대화제약","067080",1],["더네이쳐홀딩스","298540",1],["더라미","032860",1],["더본코리아","475560",0],["더블유게임즈","192080",0],["더블유씨피","393890",1],["더블유에스아이","299170",1],["더즌","462860",1],["더코디","224060",1],["더핑크퐁컴퍼니","403850",1],["덕산네오룩스","213420",1],["덕산넵코어스","266690",1],["덕산테코피아","317330",1],["덕산하이메탈","077360",1],["덕성","004830",0],["덕성우","004835",0,"덕성1우선주"],["덕신이피씨","090410",1],["덕양에너젠","0001A0",1],["덕우전자","263600",1],["데브시스터즈","194480",1],["데이원컴퍼니","373160",1],["데이타솔루션","263800",1],["덱스터","206560",1,"덱스터스튜디오"],["덴티스","261200",1],["덴티움","145720",0],["도우인시스","484120",1],["도이치모터스","067990",1],["도화엔지니어링","002150",0],["동구바이오제약","006620",1],["동국S&C","100130",1,"동국에스엔씨"],["동국산업","005160",1],["동국생명과학","303810",1],["동국씨엠","460850",0],["동국알앤에스","075970",1],["동국제강","460860",0],["동국제약","086450",1],["동국홀딩스","001230",0],["동남합성","023450",0,"주식회사동남합성"],["동방","004140",0],["동방메디컬","240550",1],["동방선기","099410",1],["동방아그로","007590",0],["동부건설","005960",0],["동부건설우","005965",0,"동부건설1우선주"],["동서","026960",0],["동성제약","002210",0],["동성케미컬","102260",0],["동성화인텍","033500",1],["동신건설","025950",1],["동아에스티","170900",0],["동아엘텍","088130",1],["동아제약","000640",0],["동아지질","028100",0],["동양","001520",0],["동양2우B","001527",0,"동양2우선주(신형)"],["동양고속","084670",0],["동양에스텍","060380",1],["동양우","001525",0,"동양1우선주"],["동양이엔피","079960",1],["동양파일","228340",1],["동우팜투테이블","088910",1],["동운아나텍","094170",1],["동원개발","013120",1],["동원모빌리티","018500",0],["동원산업","006040",0],["동원수산","030720",0],["동원시스템즈","014820",0],["동원시스템즈우","014825",0,"동원시스템즈1우선주"],["동원파츠","0162D0",1],["동인기연","111380",0],["동일고무벨트","163560",0],["동일금속","109860",1],["동일기연","032960",1],["동일산업","004890",0],["동일스틸럭스","023790",1],["동일제강","002690",0],["동진쎄미켐","005290",1],["동화기업","025900",1],["동화약품","000020",0],["두산","000150",0],["두산2우B","000157",0,"두산2우선주(신형)"],["두산로보틱스","454910",0],["두산밥캣","241560",0],["두산에너빌리티","034020",0],["두산우","000155",0,"두산1우선주"],["두산테스나","131970",1],["두산퓨얼셀","336260",0],["두산퓨얼셀1우","33626K",0,"두산퓨얼셀1우선주"],["두산퓨얼셀2우B","33626L",0,"두산퓨얼셀2우선주(신형)"],["두올","016740",0],["듀오백","073190",1],["듀켐바이오","176750",1],["드래곤플라이","030350",1],["드림시큐리티","203650",1],["드림씨아이에스","223250",1],["드림어스컴퍼니","060570",1],["드림인사이트","362990",1],["드림텍","192650",0],["디모아","016670",1],["디바이스","187870",1],["디비금융제13호스팩","489730",1,"디비금융제13호기업인수목적"],["디비금융제14호스팩","0004Y0",1,"디비금융제14호기업인수목적"],["디씨엠","024090",0],["디아이","003160",0],["디아이씨","092200",0],["디아이티","110990",1],["디알젬","263690",1],["디알텍","214680",1],["디앤디파마텍","347850",1],["디앤디플랫폼리츠","377190",0],["디앤씨미디어","263720",1],["디어유","376300",1],["디에스엠","104040",1],["디에스케이","109740",1],["디에이치엑스컴퍼니","031860",1],["디에이피","066900",1],["디엔에프","092070",1],["디오","039840",1],["디와이","013570",0],["디와이덕양","024900",0],["디와이디","219550",1],["디와이씨","310870",1],["디와이에이","002880",0],["디와이파워","210540",0],["디와이피엔에프","104460",1],["디젠스","113810",1],["디지아이","043360",1],["디지캡","197140",1],["디지털대성","068930",1],["디지틀조선","033130",1,"디지틀조선일보"],["디케이락","105740",1],["디케이앤디","263020",1],["디케이티","290550",1],["디티씨","066670",1],["디티앤씨","187220",1],["디티앤씨알오","383930",1],["디티에스","0015M0",1],["딜리","131180",1],["딜리셔스","483350",1],["딥노이드","315640",1],["딥커머스","900110",1],["라닉스","317120",1],["라메디텍","462510",1],["라온로보틱스","232680",1],["라온시큐어","042510",1],["라온텍","418420",1],["라온피플","300120",1],["라이온켐텍","171120",1],["라이콤","388790",1],["라파스","214260",1],["래블업","0147B0",1],["램테크놀러지","171010",1],["랩지노믹스","084650",1],["러셀","217500",1],["레드캡투어","038390",1],["레메디","387690",1],["레몬","294140",1],["레몬헬스케어","365660",1],["레뷰코퍼레이션","443250",1],["레이","228670",1],["레이언스","228850",1],["레이저쎌","412350",1],["레이저옵텍","199550",1],["레이크머티리얼즈","281740",1],["레인보우로보틱스","277810",1],["로보로보","215100",1],["로보스타","090360",1],["로보티즈","108490",1],["로스웰","900260",1,"로스웰인터내셔널"],["로젠","033290",1],["로지시스","067730",1],["로체시스템즈","071280",1],["로킷헬스케어","376900",1],["롤링스톤","214610",1],["롯데관광개발","032350",0],["롯데렌탈","089860",0],["롯데리츠","330590",0],["롯데손해보험","000400",0],["롯데쇼핑","023530",0],["롯데에너지머티리얼즈","020150",0],["롯데웰푸드","280360",0],["롯데이노베이트","286940",0],["롯데정밀화학","004000",0],["롯데지주","004990",0],["롯데지주우","00499K",0,"롯데지주1우선주"],["롯데칠성","005300",0,"롯데칠성음료"],["롯데칠성우","005305",0,"롯데칠성음료1우선주"],["롯데케미칼","011170",0],["롯데하이마트","071840",0],["루닛","328130",1],["루멘스바이오스","038060",1],["루미르","474170",1],["루트K","195990",1,"루트케이"],["리가켐바이오","141080",1,"리가켐 바이오사이언스"],["리노공업","058470",1],["리더스코스메틱","016100",1],["리드코프","012700",1],["리메드","302550",1],["리브스메드","491000",1],["리센스메디컬","394420",1],["리튬포어스","073570",1],["리파인","377450",1],["린드먼아시아","277070",1,"린드먼아시아인베스트먼트"],["링네트","042500",1],["링크드","193250",1],["링크솔루션","474650",1],["링크제니시스","219420",1],["마녀공장","439090",1],["마니커","027740",0],["마니커에프앤지","195500",1],["마스턴프리미어리츠","357430",0],["마음AI","377480",1,"마음에이아이"],["마이크로디지탈","305090",1],["마이크로컨텍솔","098120",1,"마이크로컨텍솔루션"],["마이크로투나노","424980",1],["마크로젠","038290",1],["마키나락스","477850",1],["매드업","0039P0",1],["매일유업","267980",1],["매일홀딩스","005990",1],["매커스","093520",1],["맥쿼리인프라","088980",0,"맥쿼리한국인프라투융자회사"],["맵스리얼티","094800",0,"미래에셋맵스리얼티부동산공모투자회사"],["머큐리","100590",1],["멀티캠퍼스","067280",1],["메가스터디","072870",1],["메가스터디교육","215200",1],["메가엠디","133750",1],["메가터치","446540",1],["메드팩토","235980",1],["메디아나","041920",1],["메디앙스","014100",1],["메디콕스","054180",1],["메디톡스","086900",1],["메디포스트","078160",1],["메리츠금융지주","138040",0,"메리츠금융지주회사"],["메리츠제1호스팩","0088D0",1,"메리츠제1호기업인수목적"],["메리츠제2호스팩","0165X0",1,"메리츠제2호기업인수목적"],["메쎄이상","408920",1],["메이슨캐피탈","021880",1],["메쥬","0088M0",1],["메지온","140410",1],["메카로","241770",1],["메타랩스","090370",0],["메타바이오메드","059210",1],["메타케어","118000",0],["멕아이씨에스","058110",1],["멜콘","179880",1],["멤레이비티","072770",1],["명문제약","017180",0],["명신산업","009900",0],["명인제약","317450",0],["모나리자","012690",0],["모나미","005360",0],["모나용평","070960",0],["모니터랩","434480",1],["모다이노칩","080420",1],["모델솔루션","417970",1],["모두투어","080160",1,"모두투어네트워크"],["모바일어플라이언스","087260",1],["모베이스","101330",1],["모베이스전자","012860",1],["모비데이즈","363260",1],["모비릭스","348030",1],["모비스","250060",1],["모아데이타","288980",1],["모아라이프플러스","142760",1],["모아텍","033200",1],["모토닉","009680",0],["모트렉스","118990",1],["모티브링크","463480",1],["모헨즈","006920",1],["무림P&P","009580",0,"무림피앤피"],["무림SP","001810",1,"무림에스피"],["무림페이퍼","009200",0],["무학","033920",0],["문배철강","008420",0],["미디어젠","279600",1],["미래나노텍","095500",1],["미래반도체","254490",1],["미래산업","025560",0],["미래생명자원","218150",1],["미래아이앤지","007120",0],["미래에셋글로벌리츠","396690",0],["미래에셋맵스리츠","357250",0],["미래에셋벤처투자","100790",1],["미래에셋비전스팩10호","0097F0",1,"미래에셋비전기업인수목적10호"],["미래에셋비전스팩11호","0099W0",1,"미래에셋비전기업인수목적11호"],["미래에셋비전스팩4호","477380",1,"미래에셋비전기업인수목적4호"],["미래에셋비전스팩5호","477470",1,"미래에셋비전기업인수목적5호"],["미래에셋비전스팩6호","478440",1,"미래에셋비전기업인수목적6호"],["미래에셋비전스팩7호","482680",1,"미래에셋비전기업인수목적7호"],["미래에셋비전스팩8호","0093G0",1,"미래에셋비전기업인수목적8호"],["미래에셋비전스팩9호","0096D0",1,"미래에셋비전기업인수목적9호"],["미래에셋생명","085620",0,"미래에셋생명보험"],["미래에셋증권","006800",0],["미래에셋증권2우B","00680K",0,"미래에셋증권2우선주(신형)"],["미래에셋증권우","006805",0,"미래에셋증권1우선주"],["미래컴퍼니","049950",1],["미스터블루","207760",1],["미스토홀딩스","081660",0],["미원상사","002840",0],["미원에스씨","268280",0,"미원스페셜티케미칼"],["미원홀딩스","107590",0],["미원화학","134380",0],["미창석유","003650",0,"미창석유공업"],["미코","059090",1],["미투온","201490",1],["미트박스","475460",1,"미트박스글로벌"],["민테크","452200",1],["바디텍메드","206640",1],["바로팜","0153R0",1],["바른손이앤에이","035620",1],["바이넥스","053030",1],["바이브컴퍼니","301300",1],["바이오노트","377740",0],["바이오니아","064550",1],["바이오다인","314930",1],["바이오비쥬","489460",1],["바이오솔루션","086820",1],["바이오스마트","038460",1],["바이오에프디엔씨","251120",1],["바이오인프라","199730",1],["바이오톡스텍","086040",1],["바이오포트","188040",1,"바이오포트코리아"],["바이오플러스","099430",1],["바이젠셀","308080",1],["바텍","043150",1],["박셀바이오","323990",1],["방림","003610",0],["배럴","267790",1],["백금T&A","046310",1,"백금티앤에이"],["백산","035150",0],["밸로프","331520",1],["뱅크웨어글로벌","199480",1],["버넥트","438700",1],["버킷스튜디오","066410",1],["범양건영","002410",0],["범한퓨얼셀","382900",1],["베뉴지","019010",1],["베셀","177350",1],["벡트로보틱스","457600",1],["벨로크","424760",1],["벽산","007210",0],["보라티알","250000",1],["보락","002760",0],["보령","003850",0],["보로노이","310210",1],["보성파워텍","006910",1],["보원케미칼","0010F0",1],["보해양조","000890",0],["본느","226340",1],["부광약품","003000",0],["부국증권","001270",0],["부국증권우","001275",0,"부국증권1우선주"],["부국철강","026940",0],["부방","014470",1],["부산산업","011390",0],["부스타","008470",1,"부-스타"],["뷰노","338220",1],["뷰웍스","100120",1],["뷰티스킨","406820",1],["브레인즈컴퍼니","099390",1],["브리지텍","064480",1],["브릴스","468670",1],["브이씨","365900",1],["브이엠","089970",1],["브이원텍","251630",1],["브이티","018290",1],["블랙야크아이앤씨","478560",1],["블루산업개발","006740",0],["블루엠텍","439580",1],["블루콤","033560",1],["블리츠웨이엔터테인먼트","369370",1],["비나텍","126340",1],["비덴트","121800",1],["비보존 제약","082800",1],["비비씨","318410",1],["비비안","002070",0],["비상교육","100220",0],["비스토스","419540",1],["비씨엔씨","146320",1],["비씨월드제약","200780",1],["비아이매트릭스","413640",1],["비아트론","141000",1],["비에이치","090460",0],["비에이치아이","083650",1],["비엔케이제3호스팩","0068Y0",1,"비엔케이제3호기업인수목적"],["비엘팜텍","065170",1],["비엠티","086670",1],["비츠로넥스텍","488900",1],["비츠로셀","082920",1],["비츠로시스","054220",1],["비츠로테크","042370",1],["비케이홀딩스","050090",1],["비큐AI","148780",1,"비큐에이아이"],["비투엔","307870",1],["비트맥스","377030",1],["비트컴퓨터","032850",1],["비트플래닛","049470",1],["비피도","238200",1],["빅솔론","093190",1],["빅웨이브로보틱스","0035S0",1],["빅텍","065450",1],["빅텐츠","210120",1],["빌리언스","044480",1],["빙그레","005180",0],["빛과전자","069540",1],["빛샘전자","072950",1],["삐아","451250",1],["사람인","143240",1],["사이냅소프트","466410",1],["사조대림","003960",0],["사조동아원","008040",0],["사조산업","007160",0],["사조씨푸드","014710",0],["사조오양","006090",0],["사피엔반도체","452430",1],["산돌","419120",1],["산일전기","062040",0],["삼기","122350",1],["삼기에너지솔루션즈","419050",1],["삼륭물산","014970",1],["삼립","005610",0],["삼목에스폼","018310",1],["삼미금속","012210",1],["삼보모터스","053700",1],["삼보산업","009620",1],["삼보판지","023600",1],["삼부토건","001470",0],["삼성E&A","028050",0],["삼성FN리츠","448730",0],["삼성SDI","006400",0],["삼성SDI우","006405",0,"삼성SDI1우선주"],["삼성공조","006660",0],["삼성물산","028260",0],["삼성물산우B","02826K",0,"삼성물산1우선주(신형)"],["삼성바이오로직스","207940",0],["삼성생명","032830",0,"삼성생명보험"],["삼성스팩10호","0044K0",1,"삼성기업인수목적10호"],["삼성스팩11호","0071M0",1,"삼성기업인수목적11호"],["삼성스팩12호","0096B0",1,"삼성기업인수목적12호"],["삼성스팩13호","0115H0",1,"삼성기업인수목적13호"],["삼성에스디에스","018260",0],["삼성에피스홀딩스","0126Z0",0],["삼성전기","009150",0],["삼성전기우","009155",0,"삼성전기1우선주"],["삼성전자","005930",0],["삼성전자우","005935",0,"삼성전자1우선주"],["삼성제약","001360",0],["삼성중공업","010140",0],["삼성증권","016360",0],["삼성출판사","068290",0],["삼성카드","029780",0],["삼성화재","000810",0,"삼성화재해상보험"],["삼성화재우","000815",0,"삼성화재해상보험1우선주"],["삼아알미늄","006110",0],["삼아제약","009300",1],["삼양바이오팜","0120G0",0],["삼양사","145990",0],["삼양사우","145995",0,"삼양사1우선주"],["삼양식품","003230",0],["삼양엔씨켐","482630",1],["삼양컴텍","484590",1],["삼양케이씨아이","036670",1],["삼양패키징","272550",0],["삼양홀딩스","000070",0],["삼영","003720",0],["삼영무역","002810",0],["삼영에스앤씨","361670",1],["삼영엠텍","054540",1],["삼영이엔씨","065570",1],["삼영전자","005680",0,"삼영전자공업"],["삼원강재","023000",0],["삼익THK","004380",0],["삼익악기","002450",0],["삼익제약","014950",1],["삼일","032280",1],["삼일기업공사","002290",1],["삼일씨엔에스","004440",0],["삼일제약","000520",0],["삼정펄프","009770",0],["삼지전자","037460",1],["삼진","032750",1],["삼진식품","0013V0",1],["삼진엘앤디","054090",1],["삼진제약","005500",0],["삼천당제약","000250",1],["삼천리","004690",0],["삼천리자전거","024950",1],["삼표시멘트","038500",1],["삼현","437730",1],["삼현철강","017480",1],["삼호개발","010960",0],["삼화네트웍스","046390",1],["삼화왕관","004450",0],["삼화전기","009470",0],["삼화전자","011230",0,"삼화전자공업"],["삼화콘덴서","001820",0,"삼화콘덴서공업"],["상보","027580",1],["상상인","038540",1],["상상인증권","001290",0],["상신브레이크","041650",0],["상신이디피","091580",1],["상신전자","263810",1],["상아프론테크","089980",1],["상지건설","042940",1],["새로닉스","042600",1],["새론오토모티브","075180",0],["새빗켐","107600",1],["샌즈랩","411080",1],["샘씨엔에스","252990",1],["샘표","007540",0],["샘표식품","248170",0],["샤페론","378800",1],["서남","294630",1],["서린바이오","038070",1,"서린바이오사이언스"],["서부T&D","006730",1,"서부티엔디"],["서산","079650",1],["서암기계공업","100660",1],["서연","007860",0],["서연이화","200880",0],["서연탑메탈","019770",1],["서울가스","017390",0,"서울도시가스"],["서울바이오시스","092190",1],["서울반도체","046890",1],["서울보증보험","031210",0],["서울식품","004410",0,"서울식품공업"],["서울옥션","063170",1],["서울전자통신","027040",1],["서울제약","018680",1],["서울평가정보","036120",1],["서원","021050",0],["서원인텍","093920",1],["서전기전","189860",1],["서진시스템","178320",1],["서진오토모티브","122690",1],["서플러스글로벌","140070",1],["서한","011370",1],["서호전기","065710",1],["서흥","008490",0],["서희건설","035890",1],["석경에이티","357550",1],["선광","003100",1],["선도전기","007610",0],["선바이오","067370",1],["선익시스템","171090",1],["선진","136490",0],["선진뷰티사이언스","086710",1],["성광벤드","014620",1],["성도이엔지","037350",1],["성문전자","014910",0],["성문전자우","014915",0,"성문전자1우선주"],["성신양회","004980",0],["성신양회우","004985",0,"성신양회1우선주"],["성우","458650",1],["성우전자","081580",1],["성우테크론","045300",1],["성우하이텍","015750",1],["성원에너텍","340930",1],["성일하이텍","365340",1],["성창기업지주","000180",0],["성창오토텍","080470",1],["성호전자","043260",1],["세경하이테크","148150",1],["세나테크놀로지","061090",1],["세니젠","188260",1],["세동","053060",1],["세림B&G","340440",1,"세림비앤지"],["세명전기","017510",1,"세명전기공업"],["세미티에스","0017J0",1],["세미파이브","490470",1],["세방","004360",0],["세방우","004365",0,"세방1우선주"],["세방전지","004490",0],["세보엠이씨","011560",1],["세아베스틸지주","001430",0],["세아제강","306200",0],["세아제강지주","003030",0],["세아홀딩스","058650",0],["세우글로벌","013000",0],["세운메디칼","100700",1],["세원물산","024830",1],["세원정공","021820",0],["세이브존I&C","067830",0],["세종메디칼","258830",1],["세종텔레콤","036630",1],["세중","039310",1],["세진중공업","075580",0],["세진티에스","067770",1],["세코닉스","053450",1],["세화피앤씨","252500",1],["센서뷰","321370",1],["센코","347000",1],["셀레믹스","331920",1],["셀레스트라","352770",1],["셀로맥스사이언스","471820",1],["셀루메드","049180",1],["셀리드","299660",1],["셀바스AI","108860",1,"셀바스에이아이"],["셀바스헬스케어","208370",1],["셀바이오휴먼텍","318160",1],["셀비온","308430",1],["셀트리온","068270",0],["셀트리온제약","068760",1],["셀피글로벌","068940",1],["소노스퀘어","007720",1],["소마젠","950200",1],["소프트센","032680",1],["소프트캠프","258790",1],["손오공","066910",1],["솔디펜스","215090",1],["솔루스첨단소재","336370",0],["솔루스첨단소재1우","33637K",0,"솔루스첨단소재1우선주"],["솔루스첨단소재2우B","33637L",0,"솔루스첨단소재2우선주(신형)"],["솔루엠","248070",0],["솔본","035610",1],["솔브레인","357780",1],["솔브레인홀딩스","036830",1],["솔트룩스","304100",1],["솔트웨어","328380",1],["송원산업","004430",0],["쇼박스","086980",1],["수산세보틱스","017550",0],["수산아이앤티","050960",1],["수산인더스트리","126720",0],["수젠텍","253840",1],["슈어소프트테크","298830",1],["슈프리마","236200",1],["슈프리마에이치큐","094840",1],["슈피겐코리아","192440",1],["스마트레이더시스템","424960",1],["스맥","099440",1],["스모트로닉","066590",1],["스카이라이프","053210",0,"케이티스카이라이프"],["스카이랩스","386380",1],["스코넥","276040",1,"스코넥엔터테인먼트"],["스퀘어텍","148250",1],["스타플렉스","115570",1],["스톤브릿지벤처스","330730",1],["스톰테크","352090",1],["스튜디오드래곤","253450",1,"스튜디오드래곤 주식회사"],["스튜디오미르","408900",1],["스튜디오삼익","415380",1],["스튜디오쏠쏠","200350",1],["스트라드비젼","475040",1],["스틱인베스트먼트","026890",0],["스페코","013810",1],["스피어","347700",1],["승일","049830",1],["시공테크","020710",1],["시그네틱스","033170",1],["시너지이노베이션","048870",1],["시노펙스","025320",1],["시디즈","134790",0],["시선AI","340810",1,"시선에이아이"],["시지메드텍","056090",1],["시지트로닉스","429270",1],["시큐레터","418250",1],["시큐브","131090",1],["시프트업","462870",0],["신대양제지","016590",0],["신도기연","290520",1],["신도리코","029530",0],["신라교역","004970",0],["신라섬유","001000",1],["신라에스지","025870",1],["신라젠","215600",1],["신성델타테크","065350",1],["신성에스티","416180",1],["신성이엔지","011930",0],["신세계","004170",0],["신세계 I&C","035510",0,"신세계아이앤씨"],["신세계인터내셔날","031430",0],["신송홀딩스","006880",0],["신스틸","162300",1],["신신제약","002800",1],["신영스팩11호","0091W0",1,"신영해피투모로우제11호기업인수목적"],["신영와코루","005800",0],["신영증권","001720",0],["신원","009270",0],["신원종합개발","017000",1],["신일전자","002700",0],["신일제약","012790",1],["신진에스엠","138070",1],["신테카바이오","226330",1],["신풍","002870",0],["신풍제약","019170",0],["신풍제약우","019175",0,"신풍제약1우선주"],["신한글로벌액티브리츠","481850",0],["신한서부티엔디리츠","404990",0],["신한알파리츠","293940",0],["신한제14호스팩","487360",1,"신한제14호기업인수목적"],["신한제15호스팩","487830",1,"신한제15호기업인수목적"],["신한제16호스팩","496070",1,"신한제16호기업인수목적"],["신한제17호스팩","0130D0",1,"신한제17호기업인수목적"],["신한제18호스팩","0129K0",1,"신한제18호기업인수목적"],["신한지주","055550",0,"신한금융지주회사"],["신화인터텍","056700",1],["신화콘텍","187270",1],["신화프리텍","095190",1],["신흥","004080",0],["신흥에스이씨","243840",1],["실리콘투","257720",1],["심텍","222800",1],["심텍홀딩스","036710",1],["심플랫폼","444530",1],["싸이닉솔루션","234030",1],["싸이맥스","160980",1],["싸이버원","356890",1],["싸이토젠","217330",1],["써니전자","004770",0],["썸에이지","208640",1],["쎄노텍","222420",1],["쎄니트","037760",1],["쎄크","081180",1],["쎄트렉아이","099320",1],["쎌바이오텍","049960",1],["쏘닉스","088280",1],["쏘카","403550",0],["쏠리드","050890",1],["쓰리빌리언","394800",1],["쓰리에이로직스","177900",1],["씨메스로보틱스","475400",1],["씨싸이트","109670",1],["씨씨에스","066790",1,"씨씨에스충북방송"],["씨아이테크","004920",0],["씨앤씨인터내셔널","352480",1],["씨앤지하이테크","264660",1],["씨앤투스","352700",1],["씨어스","458870",1],["씨에스베어링","297090",1],["씨에스윈드","112610",0],["씨엑스아이","900120",1,"씨엑스아이헬스케어테크놀리지그룹리미티드"],["씨엔알리서치","359090",1],["씨엔플러스","115530",1],["씨엠티엑스","388210",1],["씨유메디칼","115480",1,"씨유메디칼시스템"],["씨유테크","376290",1],["씨이랩","189330",1],["씨젠","096530",1],["씨케이솔루션","480370",0],["씨큐브","101240",1],["씨티씨바이오","060590",1],["씨티알모빌리티","308170",0],["씨티케이","260930",1],["씨피시스템","413630",1],["아가방컴퍼니","013990",1,"아가방앤컴퍼니"],["아고스","175140",1],["아나패스","123860",1],["아난티","025980",1],["아남전자","008700",0],["아로마티카","0015N0",1],["아리바이오랩","261780",1],["아리바이오홀딩스","290690",1],["아모그린텍","125210",1],["아모레퍼시픽","090430",0],["아모레퍼시픽우","090435",0,"아모레퍼시픽 1우선주"],["아모레퍼시픽홀딩스","002790",0],["아모레퍼시픽홀딩스3우C","00279K",0,"아모레퍼시픽홀딩스3우선주(전환)"],["아모레퍼시픽홀딩스우","002795",0,"아모레퍼시픽홀딩스1우선주"],["아모센스","357580",1,"주식회사 아모센스"],["아모텍","052710",1],["아미노로직스","074430",1],["아미코젠","092040",1],["아바코","083930",1],["아바텍","149950",1],["아비코전자","036010",1],["아세아","002030",0],["아세아시멘트","183190",0],["아세아제지","002310",0],["아세아텍","050860",1],["아센디오","012170",0],["아셈스","136410",1],["아스타","246720",1],["아스테라시스","450950",1],["아스트","067390",1],["아스플로","159010",1],["아시아경제","127710",1],["아시아나IDT","267850",0],["아시아나항공","020560",0],["아시아종묘","154030",1,"농업회사법인 아시아종묘"],["아우딘퓨쳐스","227610",1],["아우토크립트","331740",1],["아이디스","143160",1],["아이디스홀딩스","054800",1],["아이디피","332370",1],["아이로보틱스","066430",1],["아이마켓코리아","122900",0],["아이비김영","339950",1],["아이비젼웍스","469750",1],["아이빔테크놀로지","460470",1],["아이센스","099190",1],["아이스크림미디어","461300",1],["아이스크림에듀","289010",1],["아이쓰리시스템","214430",1],["아이씨디","040910",1],["아이씨에이치","368600",1],["아이씨티케이","456010",1],["아이앤씨","052860",1,"아이앤씨테크놀로지"],["아이언디바이스","464500",1],["아이에스동서","010780",0],["아이에스티이","212710",1],["아이에이","038880",1],["아이엘","307180",1],["아이엠바이오로직스","493280",1],["아이엠비디엑스","461030",1],["아이엠스팩1호","0222E0",1,"아이엠기업인수목적1호"],["아이엠티","451220",1],["아이오케이이엔엠","078860",1],["아이윈","090150",1],["아이즈비전","031310",1],["아이지넷","462980",1],["아이진","185490",1],["아이컴포넌트","059100",1],["아이퀘스트","262840",1],["아이큐어","175250",1],["아이크래프트","052460",1],["아이텍","119830",1],["아이톡시","052770",1],["아이티센글로벌","124500",1],["아이티센씨티에스","031820",0],["아이티센엔텍","010280",1],["아이티센피엔에스","232830",1],["아이티아이즈","372800",1],["아이티엠반도체","084850",1],["아이티켐","309710",1],["아이패밀리에스씨","114840",1],["아인스팩씨엔에스","206400",1],["아주IB투자","027360",1,"아주아이비투자"],["아주스틸","139990",0],["아즈텍WB","032080",1,"아즈텍더블유비이"],["아진산업","013310",1],["아진엑스텍","059120",1],["아진전자부품","009320",0],["아크릴","0007C0",1],["아톤","158430",1],["아틀라스링크","297570",1],["아티스트컴퍼니","321820",1],["안국약품","001540",1],["안랩","053800",1],["안트로젠","065660",1],["알루코","001780",0],["알리코제약","260660",1],["알멕","354320",1],["알비더블유","361570",1],["알서포트","131370",1],["알에스오토메이션","140670",1],["알에프텍","061040",1],["알지노믹스","476830",1],["알체라","347860",1],["알테오젠","196170",1],["알톤","123750",1],["알트","459550",1],["알티캐스트","085810",1],["알파AI","043100",1,"알파에이아이"],["알파칩스","117670",1],["알피바이오","314140",1],["압타바이오","293780",1],["애경산업","018250",0],["애경케미칼","161000",0],["애니플러스","310200",1],["애드바이오텍","179530",1],["애드포러스","397810",1],["액스비스","0011A0",1],["액토즈소프트","052790",1],["액트로","290740",1],["앤디포스","238090",1],["앤로보틱스","138360",1],["앤씨앤","092600",1],["앱코","129890",1],["앱클론","174900",1,"앱클론 주식회사"],["앱토크롬","109960",1],["앱튼","270520",1],["야스","255440",1],["양지사","030960",1],["어보브반도체","102120",1],["얼라인드","238120",1,"얼라인드제네틱스"],["에너토크","019990",1],["에넥스","011090",0],["에르코스","435570",1,"에르코스 농업회사법인"],["에브리봇","270660",1,"에브리봇 주식회사"],["에스넷","038680",1,"에스넷시스템"],["에스디바이오센서","137310",0],["에스디생명공학","217480",1],["에스디시스템","121890",1],["에스바이오메딕스","304360",1],["에스비비테크","389500",1],["에스씨디","042110",1],["에스아이리소스","065420",1],["에스앤더블류","103230",1],["에스앤디","260970",1],["에스앤에스텍","101490",1],["에스에너지","095910",1],["에스에스알","275630",1],["에스에이엠티","031330",1],["에스에이티","060540",1],["에스엔시스","0008Z0",1],["에스엘","005850",0],["에스엘에스바이오","246250",1],["에스엠","041510",1,"에스엠엔터테인먼트"],["에스엠국일","078130",1],["에스엠벡셀","010580",0],["에스엠씨지","460870",1],["에스오에스랩","464080",1],["에스와이","109610",1],["에스와이스틸텍","365330",1],["에스원","012750",0],["에스제이그룹","306040",1],["에스지헬스케어","398120",1],["에스케이증권제12호스팩","473000",1,"에스케이증권제12호기업인수목적"],["에스케이증권제13호스팩","473950",1,"에스케이증권제13호기업인수목적"],["에스케이증권제14호기업인수목적","0205H0",1],["에스켐","475660",1],["에스코넥","096630",1],["에스텍","069510",1],["에스투더블유","488280",1],["에스트래픽","234300",1],["에스티아이","039440",1],["에스티오","098660",1],["에스티큐브","052020",1],["에스티팜","237690",1],["에스팀","458350",1],["에스폴리텍","050760",1],["에스프리즘","288620",1],["에스피소프트","443670",1],["에스피시스템스","317830",1],["에스피지","058610",1],["에쎈테크","043340",1],["에쓰씨엔지니어링","023960",0],["에어레인","163280",1],["에어부산","298690",0],["에이디테크놀로지","200710",1],["에이럭스","475580",1],["에이루트","096690",1],["에이블씨엔씨","078520",0],["에이비엘바이오","298380",1],["에이비온","203400",1],["에이스침대","003800",1],["에이스테크","088800",1,"에이스테크놀로지"],["에이스토리","241840",1],["에이아이코리아","364950",1],["에이에스텍","453860",1],["에이에프더블류","312610",1],["에이엔피","015260",0],["에이엘로봇","471800",1],["에이엘티","172670",1],["에이유브랜즈","481070",1],["에이전트AI","060900",1,"에이전트에이아이"],["에이직랜드","445090",1],["에이치브이엠","295310",1],["에이치시티","072990",1],["에이치엔에스하이텍","044990",1],["에이치엘사이언스","239610",1],["에이치엘지노믹스","0156T0",1],["에이치엠넥스","036170",1],["에이치엠씨제7호스팩","477340",1,"에이치엠씨아이비제7호기업인수목적"],["에이치와이티씨","148930",1],["에이치케이","044780",1],["에이치피오","357230",1],["에이텀","355690",1],["에이테크솔루션","071670",1],["에이텍","045660",1],["에이텍모빌리티","224110",1],["에이티넘인베스트","021080",1,"에이티넘인베스트먼트"],["에이팩트","200470",1],["에이프로","262260",1],["에이프로젠","007460",0],["에이프로젠바이오로직스","003060",0],["에이프릴바이오","397030",1],["에이플러스에셋","244920",0],["에이피알","278470",0],["에임드바이오","0009K0",1],["에치에프알","230240",1],["에코글로우","159910",1],["에코심플렉스","038870",1],["에코아이","448280",1],["에코앤드림","101360",1],["에코캡","128540",1],["에코프로","086520",1],["에코프로머티","450080",0],["에코프로비엠","247540",1],["에코프로에이치엔","383310",1],["에코플라스틱","038110",1],["에프알텍","073540",1],["에프앤가이드","064850",1],["에프에스티","036810",1],["에프엔씨엔터","173940",1,"에프엔씨엔터테인먼트"],["에프엔에스테크","083500",1],["에피소드컴퍼니","317530",1],["엑사이엔씨","054940",1],["엑세스바이오","950130",1],["엑셀세라퓨틱스","373110",1],["엑셈","205100",1],["엑스게이트","356680",1],["엑스페릭스","317770",1],["엑스플러스","373200",1],["엑시온그룹","069920",1],["엑시콘","092870",1],["엑시큐어하이트론","019490",0],["엔바이오니아","317870",1],["엔브이에이치코리아","067570",1],["엔비알모션","0004V0",1],["엔비티","236810",1],["엔시스","333620",1],["엔시트론","101400",1],["엔알비","475230",1],["엔에이치스팩31호","481890",1,"엔에이치기업인수목적31호"],["엔에이치스팩32호","0054V0",1,"엔에이치기업인수목적32호"],["엔에이치스팩33호","0130H0",1,"엔에이치기업인수목적33호"],["엔에이치스팩34호","0197V0",1,"엔에이치기업인수목적34호"],["엔에프씨","265740",1],["엔젠바이오","354200",1],["엔젤로보틱스","455900",1],["엔젯","419080",1],["엔지켐생명과학","183490",1],["엔케이","085310",0],["엔케이젠바이오텍코리아","182400",1],["엔켐","348370",1],["엔키AX","134580",1,"엔키에이엑스"],["엔텔스","069410",1],["엔투텍","227950",1],["엔피케이","048830",1],["엘디티","096870",1],["엘리스","0158S0",1,"엘리스그룹"],["엘브이엠씨홀딩스","900140",0],["엘앤씨바이오","290650",1],["엘앤에프","066970",0],["엘앤케이바이오","156100",1,"엘앤케이바이오메드"],["엘에스스팩1호","0041J0",1,"엘에스기업인수목적1호"],["엘엠에스","073110",1],["엘오티베큠","083310",1],["엘컴텍","037950",1],["엘케이켐","489500",1],["엘티씨","170920",1],["엠게임","058630",1],["엠디바이스","226590",1],["엠로","058970",1],["엠브레인","169330",1,"마크로밀엠브레인"],["엠비디","498150",1],["엠씨넥스","097520",0],["엠아이큐브솔루션","373170",1],["엠아이텍","179290",1],["엠앤씨솔루션","484870",0],["엠에스바이오","0013Y0",1],["엠에스씨","009780",1],["엠에스오토텍","123040",1],["엠에프씨","432980",1],["엠엑스로보틱스","007820",1],["엠엑스온","347890",1],["엠오티","413390",1],["엠젠솔루션","032790",1],["엠케이전자","033160",1],["엠투엔","033310",1],["엠플러스","259630",1],["엣지파운드리","105550",1],["영광","359410",1],["영광와이케이엠씨","345290",1],["영림원소프트랩","060850",1],["영보화학","014440",0],["영우디에스피","143540",1],["영원무역","111770",0],["영원무역홀딩스","009970",0],["영진약품","003520",0],["영풍","000670",0],["영화금속","012280",0],["영화테크","265560",1],["영흥","012160",0],["예림당","036000",1],["예선테크","250930",1],["예스24","053280",1,"예스이십사"],["예스티","122640",1],["오가노이드사이언스","476040",1],["오가닉티코스메틱","900300",1,"오가닉티코스메틱스홀딩스컴퍼니리미티드"],["오공","045060",1],["오늘이엔엠","192410",1],["오디텍","080520",1],["오뚜기","007310",0],["오로라","039830",1,"오로라월드"],["오로스테크놀로지","322310",1],["오르비텍","046120",1],["오름테라퓨틱","475830",1],["오리엔탈정공","014940",1],["오리엔트바이오","002630",0],["오리엔트정공","065500",1],["오리온","271560",0],["오리온홀딩스","001800",0],["오리콤","010470",1],["오브젠","417860",1],["오비고","352910",1],["오상자이엘","053980",1],["오상헬스케어","036220",1],["오성첨단소재","052420",1],["오션인더블유","052300",1],["오스코텍","039200",1],["오스테오닉","226400",1,"주식회사 오스테오닉"],["오스템","031510",1],["오아","342870",1],["오에스피","368970",1],["오이솔루션","138080",1],["오킨스전자","080580",1],["오텍","067170",1],["오토앤","353590",1],["오파스넷","173130",1],["오픈놀","440320",1,"주식회사 오픈놀"],["오픈베이스","049480",1],["오픈엣지테크놀로지","394280",1],["온길 넥스트","309930",1],["온코닉테라퓨틱스","476060",1],["온코크로스","382150",1],["온타이드","005320",0],["올리패스","244460",1],["올릭스","226950",1],["옴니시스템","057540",1],["옵토닉스","493260",1],["옵투스제약","131030",1],["옵트론텍","082210",1],["옵티시스","109080",1],["옵티코어","380540",1],["옵티팜","153710",1],["와이랩","432430",1],["와이바이오로직스","338840",1],["와이솔","122990",1],["와이씨","232140",1],["와이씨켐","112290",1],["와이어블","065530",1],["와이엔텍","067900",1],["와이엠","007530",1],["와이엠씨","155650",1],["와이엠텍","273640",1],["와이엠티","251370",1],["와이제이링크","209640",1],["와이즈넛","096250",1],["와이즈버즈","273060",1],["와이즈플래닛컴퍼니","0010S0",1],["와이지-원","019210",1],["와이지엔터테인먼트","122870",1],["와이투솔루션","011690",0],["와토스코리아","079000",1],["우듬지팜","403490",1,"농업회사법인 우듬지팜"],["우리금융지주","316140",0],["우리기술","032820",1],["우리기술투자","041190",1],["우리넷","115440",1],["우리로","046970",1],["우리바이오","082850",1],["우리산업","215360",1],["우리산업홀딩스","072470",1],["우리손에프앤지","073560",1,"우리손에프앤지 농업회사법인"],["우리엔터프라이즈","037400",1],["우리이앤엘하루틴","153490",1],["우림피티에스","101170",1],["우성","006980",0],["우성머티리얼스","011300",0],["우신시스템","017370",0],["우양","103840",1],["우양에이치씨","101970",1],["우양피앤엘","002420",0],["우원개발","046940",1],["우주일렉트로","065680",1,"우주일렉트로닉스"],["우진","105840",0],["우진비앤지","018620",1],["우진아이엔에스","010400",0],["우진엔텍","457550",1],["우진플라임","049800",0],["웅진","016880",0],["웅진씽크빅","095720",0],["워트","396470",1,"워트 주식회사"],["원림","005820",0],["원바이오젠","307280",1],["원익","032940",1],["원익IPS","240810",1,"원익아이피에스"],["원익QnC","074600",1,"원익큐엔씨"],["원익머트리얼즈","104830",1],["원익큐브","014190",1],["원익피앤이","217820",1],["원익홀딩스","030530",1],["원일특강","012620",1],["원일티엔아이","136150",1],["원준","382840",1],["원텍","336570",1],["원티드랩","376980",1],["원풍","008370",1],["월덱스","101160",1],["웨이버스","336060",1],["웨이브일렉트로","095270",1,"웨이브일렉트로닉스"],["웨이비스","289930",1],["웰크론","065950",1],["웰크론한텍","076080",1],["웰킵스하이텍","043590",1],["웹스","196700",1],["웹젠","069080",1],["웹케시","053580",1],["위너스일렉","479960",1],["위닉스","044340",1],["위더스제약","330350",1],["위드텍","348350",1],["위메이드","112040",1],["위메이드맥스","101730",1],["위메이드플레이","123420",1],["위세아이텍","065370",1],["위즈코프","038620",1],["위지트","036090",1],["위츠","459100",1],["윈스테크넷","136540",1],["윈팩","097800",1],["윈하이텍","192390",1],["윌비스","008600",0],["윙스풋","335870",1],["윙입푸드","900340",1,"윙입푸드홀딩스"],["유나이티드제약","033270",0,"한국유나이티드제약"],["유니드","014830",0],["유니드비티플러스","446070",0],["유니셈","036200",1],["유니슨","018000",1],["유니온","000910",0],["유니온머티리얼","047400",0],["유니온바이오메트릭스","203450",1],["유니켐","011330",0],["유니퀘스트","077500",0],["유니크","011320",1],["유니테스트","086390",1],["유니테크노","241690",1],["유니트론텍","142210",1],["유디엠텍","389680",1],["유라클","088340",1],["유라테크","048430",1],["유바이오로직스","206650",1],["유비벨록스","089850",1],["유비온","084440",1],["유비쿼스","264450",1],["유비쿼스홀딩스","078070",1],["유성기업","002920",0],["유성티엔에스","024800",1],["유수홀딩스","000700",0],["유신","054930",1],["유아이디","069330",1],["유아이엘","049520",1],["유안타제16호스팩","474490",1,"유안타제16호기업인수목적"],["유안타제17호스팩","493790",1,"유안타제17호기업인수목적"],["유안타증권","003470",0],["유안타증권우","003475",0,"유안타증권1우선주"],["유에스티","263770",1],["유엔젤","072130",0],["유유제약","000220",0],["유유제약1우","000225",0,"유유제약1우선주"],["유유제약2우B","000227",0,"유유제약2우선주(신형)"],["유일로보틱스","388720",1],["유진기업","023410",1],["유진로봇","056080",1],["유진스팩10호","468760",1,"유진기업인수목적10호"],["유진스팩11호","488060",1,"유진기업인수목적11호"],["유진스팩12호","0105P0",1,"유진기업인수목적12호"],["유진테크","084370",1],["유진테크놀로지","240600",1],["유진투자증권","001200",0],["유티아이","179900",1],["유틸렉스","263050",1],["유한양행","000100",0],["유한양행우","000105",0,"유한양행1우선주"],["유화증권","003460",0],["유화증권우","003465",0,"유화증권1우선주"],["육일씨엔에쓰","191410",1],["윤성에프앤씨","372170",1],["율촌","146060",1],["율촌화학","008730",0],["이건산업","008250",0],["이건홀딩스","039020",1],["이구산업","025820",0],["이글루","067920",1,"이글루코퍼레이션"],["이글벳","044960",1],["이노뎁","303530",1],["이노메트리","302430",1],["이노션","214320",0],["이노스페이스","462350",1],["이노시뮬레이션","274400",1],["이노에이엑스","296640",1],["이노인스트루먼트","215790",1],["이노진","344860",1],["이노테나","333050",1],["이노테크","469610",1],["이녹스","088390",1],["이녹스첨단소재","272290",1],["이니텍","053350",1],["이닉스","452400",1],["이랜시스","264850",1],["이랜텍","054210",1],["이렘","009730",1],["이루온","065440",1],["이리츠코크렙","088260",0,"이리츠코크렙기업구조조정부동산투자회사"],["이마트","139480",0],["이뮨온시아","424870",1],["이미지스","115610",1,"이미지스테크놀로지"],["이베스트스팩6호","478110",1,"이베스트기업인수목적6호"],["이브이첨단소재","131400",1],["이삭엔지니어링","351330",1],["이상네트웍스","080010",1],["이수스페셜티케미컬","457190",0],["이수앱지스","086890",1],["이수페타시스","007660",0],["이수화학","005950",0],["이스타코","015020",0],["이스트소프트","047560",1],["이스트에이드","239340",1],["이씨에스","067010",1,"이씨에스텔레콤"],["이에스티","495910",1],["이엔셀","456070",1],["이엔에프테크놀로지","102710",1],["이엔플러스","074610",0],["이엘씨","041520",1],["이엘피","063760",1],["이엠넷","123570",1],["이엠앤아이","083470",1],["이엠텍","091120",1],["이연제약","102460",0],["이오테크닉스","039030",1],["이오플로우","294090",1],["이원컴포텍","088290",1],["이월드","084680",0],["이지바이오","353810",1],["이지스","261520",1],["이지스레지던스리츠","350520",0],["이지스밸류플러스리츠","334890",0],["이지케어텍","099750",1],["이지트로닉스","377330",1],["이지홀딩스","035810",1],["이크레더블","092130",1],["이퓨쳐","134060",1],["이화공영","001840",1],["이화산업","000760",0],["인디에프","014990",0],["인바디","041830",1],["인바이오","352940",1],["인바이오젠","101140",0],["인베니아","079950",1],["인벤테라","0007J0",1],["인벤티지랩","389470",1],["인산가","277410",1],["인선이엔티","060150",1],["인성정보","033230",1],["인스웨이브","450520",1],["인스피언","465480",1],["인제니아테라퓨틱스(Reg.S)","950260",1],["인지디스플레","037330",1,"인지디스플레이"],["인지소프트","100030",1],["인지컨트롤스","023800",0],["인천도시가스","034590",0],["인카금융서비스","211050",1],["인콘","083640",1],["인크레더블버즈","064090",1],["인크로스","216050",1],["인탑스","049070",1],["인터로조","119610",1],["인터엠","017250",1],["인터지스","129260",0],["인터플렉스","051370",1],["인텍플러스","064290",1],["인텔리빅스","420610",1],["인텔리안테크","189300",1,"인텔리안테크놀로지스"],["인투셀","287840",1],["인트론바이오","048530",1,"인트론바이오테크놀로지"],["인티큐브","070590",1],["인팩","023810",0],["인포바인","115310",1],["인포뱅크","039290",1],["인피니트헬스케어","071200",1],["인화정공","101930",1],["일동제약","249420",0],["일동홀딩스","000230",0],["일성건설","013360",0],["일성아이에스","003120",0],["일승","333430",1],["일신바이오","068330",1,"일신바이오베이스"],["일신방직","003200",0],["일신석재","007110",0],["일양약품","007570",0],["일양약품우","007575",0,"일양약품1우선주"],["일월지엠엘","178780",1],["일지테크","019540",1],["일진다이아","081000",0,"일진다이아몬드"],["일진디스플","020760",0,"일진디스플레이"],["일진전기","103590",0],["일진파워","094820",1],["일진하이솔루스","271940",0],["일진홀딩스","015860",0],["잇츠한불","226320",0],["잉글우드랩","950140",1],["잉크테크","049550",1],["자람테크놀로지","389020",1],["자비스","254120",1],["자연과환경","043910",1],["자이글","234920",1],["자이언트스텝","289220",1],["자이에스앤디","317400",0],["자화전자","033240",0],["재영솔루텍","049630",1],["저스템","417840",1],["전방","000950",0],["전진건설로봇","079900",0],["전진바이오팜","110020",1],["정다운","208140",1],["정상제이엘에스","040420",1],["정원엔시스","045510",1],["제너셈","217190",1],["제넥신","095700",1],["제노레이","122310",1],["제노코","361390",1],["제놀루션","225220",1],["제닉","123330",1],["제닉스로보틱스","381620",1],["제로투세븐","159580",1],["제룡산업","147830",1],["제룡전기","033100",1],["제우스","079370",1],["제이브이엠","054950",1],["제이스로보틱스","090470",1],["제이스코홀딩스","023440",1],["제이씨케미칼","137950",1],["제이씨현시스템","033320",1],["제이아이테크","417500",1],["제이알글로벌리츠","348950",0],["제이앤티씨","204270",1],["제이에스링크","127120",1],["제이에스코퍼레이션","194370",0],["제이에스티나","026040",1],["제이엔비","452160",1],["제이엔케이글로벌","126880",1],["제이엘케이","322510",1],["제이엠아이","033050",1],["제이엠티","094970",1],["제이오","418550",1],["제이케이시냅스","060230",1],["제이투케이바이오","420570",1],["제이티","089790",1],["제이피아이헬스케어","0010V0",1],["제일기획","030000",0],["제일약품","271980",0],["제일엠앤에스","412540",1],["제일연마","001560",0,"제일연마공업"],["제일일렉트릭","199820",1],["제일테크노스","038010",1],["제일파마홀딩스","002620",0],["제주반도체","080220",1],["제주은행","006220",0],["제주항공","089590",0],["제테마","216080",1],["젝시믹스","337930",1],["젠큐릭스","229000",1],["젬백스","082270",1,"젬백스&카엘"],["져스텍","153890",1],["조광페인트","004910",0],["조광피혁","004700",0],["조비","001550",0],["조선내화","462520",0],["조선선재","120030",0],["조아제약","034940",1],["조이시티","067000",1],["조일알미늄","018470",0],["조흥","002600",0],["졸스","018700",1],["종근당","185750",0],["종근당바이오","063160",0],["종근당홀딩스","001630",0],["좋은사람들","033340",1],["주성엔지니어링","036930",1],["주성코퍼레이션","109070",0],["주연테크","044380",0],["중앙백신","072020",1,"중앙백신연구소"],["중앙에너비스","000440",1],["중앙첨단소재","051980",1],["지구홀딩스","221800",1],["지노믹트리","228760",1],["지놈앤컴퍼니","314130",1],["지누스","013890",0],["지니너스","389030",1],["지니언스","263860",1],["지니틱스","303030",1],["지란지교시큐리티","208350",1],["지슨","446840",1],["지씨셀","144510",1],["지씨지놈","340450",1],["지아이에스","306620",1],["지아이이노베이션","358570",1],["지아이텍","382480",1],["지앤비에스 에코","382800",1],["지어소프트","051160",1],["지에스이","053050",1],["지에프씨생명과학","388610",1],["지에프아이","493330",1],["지엔씨에너지","119850",1],["지엔코","065060",1],["지엘팜텍","204840",1],["지엠비코리아","013870",0],["지역난방공사","071320",0],["지오엘리먼트","311320",1],["지투지바이오","456160",1],["지투파워","388050",1],["진도","088790",0],["진로발효","018120",1],["진매트릭스","109820",1],["진바이오텍","086060",1],["진성티이씨","036890",1],["진시스템","363250",1],["진양산업","003780",0],["진양제약","007370",1],["진양폴리","010640",0,"진양폴리우레탄"],["진양홀딩스","100250",0],["진양화학","051630",0],["진에어","272450",0],["진영","285800",1],["진원생명과학","011000",0],["진코스텍","250030",1],["진흥기업","002780",0],["차AI헬스케어","025620",0],["차바이오텍","085660",1],["차이커뮤니케이션","351870",1],["참엔지니어링","009310",0],["참좋은여행","094850",1],["창해에탄올","004650",1],["채비","0011T0",1],["천보","278280",1],["천일고속","000650",0],["청담글로벌","362320",1],["청보","013720",1],["체리부로","066360",1],["체시스","033250",0],["초록뱀미디어","047820",1],["츌립앤사이언스","291650",1],["칩스앤미디어","094360",1],["카나프테라퓨틱스","0082N0",1],["카스","016920",1],["카이노스메드","284620",1],["카카오","035720",0],["카카오게임즈","293490",1],["카카오뱅크","323410",0],["카카오페이","377300",0],["카티스","140430",1],["카페24","042000",1],["캐리","313760",1],["캐스텍코리아","071850",1],["캐프","198080",1],["캠시스","050110",1],["캡스톤파트너스","452300",1],["컨텍","451760",1],["컬러레이","900310",1,"컬러레이홀딩스"],["컴투스","078340",1],["컴투스엔","291230",1],["컴투스홀딩스","063080",1],["컴퍼니케이","307930",1,"컴퍼니케이파트너스"],["케스피온","079190",1],["케어랩스","263700",1],["케어젠","214370",1],["케이디켐","221980",1],["케이바이오랩스","038530",1],["케이뱅크","279570",0],["케이비아이동국실업","001620",0],["케이사인","192250",1],["케이쓰리아이","431190",1],["케이씨","029460",0],["케이씨에스","115500",1],["케이씨텍","281820",0],["케이씨티","089150",1],["케이씨피드","025880",1],["케이아이엔엑스","093320",1],["케이아이이","009140",0],["케이알엠","093640",1],["케이앤에스아이앤씨","487400",1],["케이에스피","073010",1],["케이엔더블유","105330",1],["케이엔솔","053080",1],["케이엔알시스템","199430",1],["케이엔에스","432470",1],["케이엔제이","272110",1],["케이엘넷","039420",1],["케이엠","083550",1],["케이엠더블유","032500",1],["케이엠제약","225430",1],["케이옥션","102370",1],["케이웨더","068100",1],["케이이엠텍","106080",1],["케이지에이","455180",1],["케이탑리츠","145270",0],["케이티알파","036030",1],["케이프","064820",1],["케이피에프","024880",1],["케이피엠테크","042040",1],["케이피티유","054410",1],["케이피항공산업","288180",1],["케일럼","258610",1],["켄코아에어로스페이스","274090",1],["켐트로닉스","089010",1],["켐트로스","220260",1],["코나아이","052400",1],["코난테크놀로지","402030",1],["코닉오토메이션","391710",1],["코데즈컴바인","047770",1],["코디","080530",1],["코람코라이프인프라리츠","357120",0],["코렌텍","104540",1],["코리아나","027050",1,"코리아나화장품"],["코리아써우","007815",0,"코리아써키트1우선주"],["코리아써키트","007810",0],["코리아써키트2우B","00781K",0,"코리아써키트2우선주(신형)"],["코리아에셋투자증권","190650",1],["코리아에프티","123410",1],["코리안리","003690",0,"코리안리재보험"],["코맥스","036690",1],["코메론","049430",1],["코미코","183300",1],["코미팜","041960",1],["코세스","089890",1],["코셈","360350",1],["코스리거글로벌","043710",1],["코스맥스","192820",0],["코스맥스비티아이","044820",0,"코스맥스비티아이 주식회사"],["코스맥스엔비티","222040",1],["코스메카코리아","241710",1],["코스모로보틱스","439960",1],["코스모신소재","005070",0],["코스모화학","005420",0],["코스텍시스","355150",1],["코아스","071950",0],["코아스템켐온","166480",1],["코아시아","045970",1],["코아시아씨엠","196450",1],["코어라인소프트","384470",1],["코오롱","002020",0],["코오롱글로벌","003070",0],["코오롱글로벌우","003075",0,"코오롱글로벌1우선주"],["코오롱생명과학","102940",1],["코오롱우","002025",0,"코오롱1우선주"],["코오롱인더","120110",0,"코오롱인더스트리"],["코오롱인더우","120115",0,"코오롱인더스트리1우선주"],["코오롱티슈진","950160",1],["코웨이","021240",0],["코위버","056360",1],["코윈로보틱스","282880",1],["코츠테크놀로지","448710",1],["코칩","126730",1],["코콤","015710",1],["코텍","052330",1],["코퍼스코리아","322780",1],["콘텐트리중앙","036420",0],["콜마바이오텍","215380",1],["콜마비앤에이치","200130",1],["콜마홀딩스","024720",0],["쿠콘","294570",1],["쿠쿠홀딩스","192400",0],["쿠쿠홈시스","284740",0],["쿼드메디슨","464490",1],["퀀타매트릭스","317690",1],["퀀텀레일","070300",1],["퀄리타스반도체","432720",1],["큐라클","365270",1],["큐라티스","348080",1,"주식회사 큐라티스"],["큐렉소","060280",1],["큐로셀","372320",1],["큐로홀딩스","051780",1],["큐리언트","115180",1],["큐리오시스","494120",1],["큐리옥스바이오시스템즈","445680",1],["큐브엔터","182360",1,"큐브엔터테인먼트"],["큐알티","405100",1],["큐에스아이","066310",1],["큐에이드","377460",1],["큐캐피탈","016600",1,"큐캐피탈파트너스"],["크라우드웍스","355390",1],["크라운제과","264900",0],["크라운제과우","26490K",0,"크라운제과1우선주"],["크라운해태홀딩스","005740",0],["크라운해태홀딩스우","005745",0,"크라운해태홀딩스1우선주"],["크래프톤","259960",0],["크레버스","096240",1],["크레오에스지","040350",1],["크리스에프앤씨","110790",1],["크리스탈신소재","900250",1,"차이나크리스탈신소재홀딩스"],["크리에이츠","439270",1],["크린앤사이언스","045520",1],["클래시스","214150",1],["클로봇","466100",1],["클리오","237880",1],["키네마스터","139670",1],["키다리스튜디오","020120",0],["키스트론","475430",1],["키움제10호스팩","487720",1,"키움제10호기업인수목적"],["키움제11호스팩","489480",1,"키움제11호기업인수목적"],["키움증권","039490",0],["키움히어로제1호스팩","466690",1,"키움히어로제1호기업인수목적"],["키움히어로제2호스팩","0131D0",1,"키움히어로제2호기업인수목적"],["키이스트","054780",1],["킵스파마","256940",1,"킵스바이오파마"],["타이거일렉","219130",1],["타임X AI","304840",1,"타임엑스에이아이"],["탑런토탈솔루션","336680",1],["탑머티리얼","360070",1],["탑엔지니어링","065130",1],["태경비케이","014580",0],["태경산업","015890",0],["태경케미컬","006890",0],["태광","023160",1],["태광산업","003240",0],["태림포장","011280",0],["태성","323280",1],["태양","053620",1],["태양금속","004100",0,"태양금속공업"],["태양금속우","004105",0,"태양금속공업1우선주"],["태영건설","009410",0],["태영건설우","009415",0,"태영건설우선주"],["태웅","044490",1],["태웅로직스","124560",1],["태원물산","001420",0],["테고사이언스","191420",1],["테라뷰","950250",1,"테라뷰홀딩스"],["테라사이언스","073640",1],["테라젠이텍스","066700",1],["테스","095610",1],["테이팩스","055490",0],["테크엘","064520",1],["테크윙","089030",1],["텔레칩스","054450",1],["텔코웨어","078000",0],["텔콘RF제약","200230",1,"텔콘알에프제약"],["토니모리","214420",0],["토마토시스템","393210",1],["토모큐브","475960",1],["토박스코리아","215480",1],["토비스","051360",1],["토탈소프트","045340",1,"토탈소프트뱅크"],["톱텍","108230",1],["투비소프트","079970",1],["툴젠","199800",1],["트루엔","417790",1],["트리니티항공","091810",0],["트윔","290090",1],["특수건설","026150",1],["티디에스팜","464280",1],["티로보틱스","117730",1],["티비씨","033830",1],["티사이언티픽","057680",1],["티쓰리","204610",1,"티쓰리엔터테인먼트"],["티씨머티리얼즈","125020",1],["티씨케이","064760",1],["티앤알바이오팹","246710",1],["티앤엘","340570",1],["티앤이코리아","0053F0",1],["티에스넥스젠","043220",1],["티에스아이","277880",1],["티에스이","131290",1],["티에이치엔","019180",0],["티에프이","425420",1],["티엑스알로보틱스","484810",1],["티엔엔터테인먼트","131100",1],["티엘비","356860",1],["티엠씨","217590",0],["티와이홀딩스","363280",0],["티와이홀딩스우","36328K",0,"티와이홀딩스1우선주"],["티움바이오","321550",1],["티웨이홀딩스","004870",0],["티이엠씨","425040",1],["티이엠씨씨엔에스","241790",1],["티케이지애강","022220",1],["티케이케미칼","104480",1],["티플랙스","081150",1],["티피씨글로벌","130740",1,"티피씨"],["팅크웨어","084730",1],["파두","440110",1],["파라다이스","034230",0],["파라택시스이더리움","290560",1],["파라택시스코리아","288330",1],["파라텍","033540",1],["파로스아이바이오","388870",1],["파루","043200",1],["파마리서치","214450",1],["파미셀","005690",0],["파버나인","177830",1],["파세코","037070",1],["파수AI","150900",1],["파워넷","037030",1],["파워로직스","047310",1],["파이버프로","368770",1],["파이오링크","170790",1],["파이온엑스","900100",1],["파인디앤씨","049120",1],["파인디지털","038950",1],["파인메딕스","387570",1],["파인엠텍","441270",1],["파인테크닉스","106240",1],["파인텍","131760",1],["파커스","065690",1],["파크시스템스","140860",1],["파트론","091700",1],["판타지오","032800",1],["팜스빌","318010",1],["팜스코","036580",0],["팜스토리","027710",1],["팜젠사이언스","004720",0],["패션플랫폼","225590",1],["팬스타엔터프라이즈","054300",1],["팬엔터테인먼트","068050",1],["팬오션","028670",0],["팬젠","222110",1],["팸텍","271830",1],["퍼스텍","010820",0],["퍼시스","016800",0],["펄어비스","263750",1],["펌텍코리아","251970",1],["페니트리움바이오","187660",1],["페스카로","0015S0",1],["페이퍼코리아","001020",0],["펨트론","168360",1],["펩트론","087010",1],["평화산업","090080",0,"평화산업 주식회사"],["평화홀딩스","010770",0],["포니링크","064800",1],["포메탈","119500",1],["포바이포","389140",1],["포스뱅크","105760",1],["포스코DX","022100",0],["포스코스틸리온","058430",0],["포스코엠텍","009520",1],["포스코인터내셔널","047050",0],["포스코퓨처엠","003670",0],["포시에스","189690",1],["포인트모바일","318020",1],["포인트엔지니어링","256630",1],["포커스에이아이","331380",1],["포톤","208710",1],["폰드그룹","472850",1],["폴라리스AI","039980",1,"폴라리스에이아이"],["폴라리스AI파마","041910",1,"폴라리스에이아이파마"],["폴라리스AI핸디","220180",1],["폴라리스세원","234100",1],["폴라리스오피스","041020",1],["폴라리스우노","114630",1],["폴레드","487580",1],["푸드나무","290720",1],["푸드웰","005670",1],["푸른로보틱스","094940",1],["푸른저축은행","007330",1],["풀무원","017810",0],["풍강","093380",1],["풍국주정","023900",1,"풍국주정공업"],["풍산","103140",0],["풍산홀딩스","005810",0],["풍원정밀","371950",1],["풍전약품","298060",1],["퓨런티어","370090",1],["퓨릿","445180",1],["퓨쳐켐","220100",1],["프럼파스트","035200",1],["프레스티지바이오로직스","334970",1],["프레스티지바이오파마","950210",0,"프레스티지바이오파마KDR"],["프로이천","321260",1],["프로텍","053610",1],["프로티나","468530",1],["프로티아","303360",1],["프롬바이오","377220",1],["프리시젼바이오","335810",1],["프리엠스","053160",1],["프리티","006490",0],["플라즈맵","405000",1],["플래스크","041590",1],["플래티어","367000",1],["플랜티넷","075130",1],["플레이디","237820",1],["플레이위드","023770",1,"플레이위드코리아"],["플리토","300080",1],["피노","033790",1],["피델릭스","032580",1],["피스피스스튜디오","0117P0",1],["피씨디렉트","051380",1],["피씨엘","241820",1],["피아이이","452450",1],["피앤씨테크","237750",1],["피앤에스로보틱스","460940",1],["피에스케이","319660",1],["피에스케이홀딩스","031980",1],["피에스텍","002230",1],["피에이치에이","043370",1],["피엔에이치테크","239890",1],["피엔케이피부임상연구센타","347740",1],["피엔티","137400",1],["피엔티엠에스","257370",1],["피엠티","147760",1],["피제이메탈","128660",1],["피제이전자","006140",1],["피코그램","376180",1],["픽셀플러스","087600",1],["핀텔","291810",1],["필에너지","378340",1],["필옵틱스","161580",1],["핌스","347770",1],["핑거","163730",1],["핑거스토리","417180",1],["하나33호스팩","475250",1,"하나33호기업인수목적"],["하나34호스팩","484130",1,"하나34호기업인수목적"],["하나35호스팩","0041L0",1,"하나35호기업인수목적"],["하나36호스팩","0101C0",1,"하나36호기업인수목적"],["하나금융지주","086790",0],["하나기술","299030",1],["하나마이크론","067310",1],["하나머티리얼즈","166090",1],["하나에어로","271160",1,"하나에어로다이내믹스"],["하나제약","293480",0],["하나투어","039130",0],["하림","136480",1],["하림지주","003380",1],["하스","450330",1],["하이드로리튬","101670",1],["하이딥","365590",1],["하이로닉","149980",1],["하이록코리아","013030",1],["하이브","352820",0],["하이비젼시스템","126700",1],["하이스틸","071090",0],["하이젠알앤엠","160190",1],["하이즈항공","221840",1],["하이텍팜","106190",1],["하이트진로","000080",0],["하이트진로2우B","000087",0,"하이트진로2우선주(신형)"],["하이트진로홀딩스","000140",0],["하이트진로홀딩스우","000145",0,"하이트진로홀딩스1우선주"],["하이퍼코퍼레이션","065650",1],["하츠","066130",1],["한국가구","004590",1],["한국가스공사","036460",0],["한국경제TV","039340",1,"한국경제티브이"],["한국공항","005430",0],["한국금융지주","071050",0,"한국투자금융지주"],["한국금융지주우","071055",0,"한국투자금융지주1우선주"],["한국기업평가","034950",1],["한국내화","010040",0],["한국단자","025540",0,"한국단자공업"],["한국맥널티","222980",1],["한국무브넥스","010100",0],["한국비엔씨","256840",1],["한국비티비","219750",1],["한국석유","004090",0,"한국석유공업"],["한국선재","025550",1],["한국수출포장","002200",0,"한국수출포장공업"],["한국쉘석유","002960",0],["한국알콜","017890",1,"한국알콜산업"],["한국앤컴퍼니","000240",0],["한국유니온제약","080720",1],["한국자산신탁","123890",0],["한국전력","015760",0,"한국전력공사"],["한국전자인증","041460",1],["한국전자홀딩스","006200",0],["한국정밀기계","101680",1],["한국정보공학","039740",1],["한국정보인증","053300",1],["한국정보통신","025770",1],["한국제15호스팩","479880",1,"한국제15호기업인수목적"],["한국제16호스팩","0164H0",1,"한국제16호기업인수목적"],["한국제17호스팩","0200G0",1,"한국제17호기업인수목적"],["한국제지","027970",0],["한국종합기술","023350",0],["한국주강","025890",0],["한국주철관","000970",0,"한국주철관공업"],["한국철강","104700",0],["한국첨단소재","062970",1],["한국첨단솔루션","223310",1],["한국카본","017960",0],["한국캐피탈","023760",1],["한국컴퓨터","054040",1],["한국콜마","161890",0],["한국큐빅","021650",1],["한국타이어앤테크놀로지","161390",0],["한국토지신탁","034830",0],["한국특강","007280",0],["한국파마","032300",1],["한국팩키지","037230",1],["한국피아이엠","448900",1],["한국항공우주","047810",0,"한국항공우주산업"],["한국화장품","123690",0],["한국화장품제조","003350",0],["한네트","052600",1],["한농화성","011500",0],["한독","002390",0],["한독크린텍","256150",1],["한라IMS","092460",1,"한라아이엠에스"],["한라캐스트","125490",1],["한미글로벌","053690",0,"한미글로벌건축사사무소"],["한미반도체","042700",0],["한미사이언스","008930",0],["한미약품","128940",0],["한빛레이저","452190",1],["한빛소프트","047080",1],["한샘","009240",0],["한선엔지니어링","452280",1],["한섬","020000",0],["한성기업","003680",0],["한성크린텍","066980",1],["한세실업","105630",0],["한세엠케이","069640",0],["한세예스24홀딩스","016450",0],["한솔로지스틱스","009180",0],["한솔아이원스","114810",1],["한솔제지","213500",0],["한솔케미칼","014680",0],["한솔테크닉스","004710",0],["한솔홀딩스","004150",0],["한솔홈데코","025750",0],["한스바이오메드","042520",1],["한신공영","004960",0],["한신기계","011700",0,"한신기계공업"],["한싹","430690",1],["한양디지텍","078350",1],["한양이엔지","045100",1],["한양증권","001750",0],["한양증권우","001755",0,"한양증권1우선주"],["한온시스템","018880",0],["한올바이오파마","009420",0],["한울반도체","320000",1],["한울소재과학","091440",1],["한울앤제주","276730",1],["한익스프레스","014130",0],["한일단조","024740",1,"한일단조공업"],["한일사료","005860",1],["한일시멘트","300720",0],["한일철강","002220",0],["한일홀딩스","003300",0],["한일화학","007770",1,"한일화학공업"],["한전KPS","051600",0],["한전기술","052690",0,"한국전력기술"],["한전산업","130660",0,"한전산업개발"],["한주라이트메탈","198940",1],["한주에이알티","058450",1],["한중엔시에스","107640",1],["한진","002320",0],["한진중공업홀딩스","003480",0],["한진칼","180640",0],["한진칼우","18064K",0,"한진칼1우선주"],["한창산업","079170",1],["한창제지","009460",0],["한컴","030520",1],["한컴라이프케어","372910",0],["한컴위드","054920",1],["한켐","457370",1],["한탑","002680",1],["한텍","098070",1],["한패스","408470",1],["한화","000880",0],["한화3우B","00088K",0,"한화3우선주(신형)"],["한화갤러리아","452260",0],["한화갤러리아우","45226K",0,"한화갤러리아1우선주"],["한화리츠","451800",0],["한화머시너리앤서비스홀딩스","0220W0",0],["한화머시너리앤서비스홀딩스3우B","0220WL",0,"한화머시너리앤서비스홀딩스3우선주"],["한화비전","489790",0],["한화생명","088350",0,"한화생명보험"],["한화손해보험","000370",0],["한화솔루션","009830",0],["한화솔루션우","009835",0,"한화솔루션1우선주"],["한화시스템","272210",0],["한화에어로스페이스","012450",0],["한화엔진","082740",0],["한화오션","042660",0],["한화투자증권","003530",0],["한화투자증권우","003535",0,"한화투자증권1우선주"],["한화플러스제5호스팩","498390",1,"한화플러스제5호기업인수목적"],["한화플러스제6호스팩","0127E0",1,"한화플러스제6호기업인수목적"],["해성디에스","195870",0],["해성산업","034810",1],["해성산업1우","03481K",1,"해성산업1우선주"],["해성에어로보틱스","059270",1],["해성옵틱스","076610",1],["해치텍","0155E0",1],["해태제과식품","101530",0,"해태제과식품주식회사"],["핸즈코퍼레이션","143210",0],["헝셩그룹","900270",1,"헝셩그룹유한회사"],["헥토이노베이션","214180",1],["헥토파이낸셜","234340",1],["헬릭스미스","084990",1],["현대건설","000720",0],["현대건설우","000725",0,"현대건설1우선주"],["현대공업","170030",1],["현대그린푸드","453340",0],["현대글로비스","086280",0],["현대로템","064350",0],["현대리바트","079430",0],["현대모비스","012330",0],["현대무벡스","319400",1],["현대바이오","048410",1,"현대바이오사이언스"],["현대바이오랜드","052260",1],["현대백화점","069960",0],["현대비앤지스틸","004560",0],["현대사료","016790",1],["현대약품","004310",0],["현대에버다임","041440",1],["현대에이치티","039010",1],["현대엘리베이터","017800",0],["현대오토에버","307950",0],["현대위아","011210",0],["현대이지웰","090850",1],["현대제철","004020",0],["현대지에프홀딩스","005440",0],["현대차","005380",0,"현대자동차"],["현대차2우B","005387",0,"현대자동차2우선주(신형)"],["현대차3우B","005389",0,"현대자동차3우선주(신형)"],["현대차우","005385",0,"현대자동차1우선주"],["현대차증권","001500",0],["현대코퍼레이션","011760",0],["현대코퍼레이션홀딩스","227840",0],["현대퓨처넷","126560",0],["현대해상","001450",0,"현대해상화재보험"],["현대힘스","460930",1],["현우산업","092300",1],["형지I&C","011080",1,"형지아이앤씨"],["형지글로벌","308100",1],["형지엘리트","093240",0],["혜인","003010",0],["호전실업","111110",0],["호텔신라","008770",0],["호텔신라우","008775",0,"호텔신라1우선주"],["홈캐스트","064240",1],["화성밸브","039610",1],["화승알앤에이","378850",0],["화승엔터프라이즈","241590",0],["화승인더","006060",0,"화승인더스트리"],["화승코퍼레이션","013520",0],["화신","010690",0],["화신정공","126640",1],["화인베스틸","133820",0],["화인써키트","127980",1],["화일약품","061250",1],["화천기계","010660",0],["화천기공","000850",0],["환인제약","016580",0],["황금에스티","032560",0],["효성","004800",0],["효성ITX","094280",0,"효성아이티엑스"],["효성오앤비","097870",1],["효성중공업","298040",0],["효성티앤씨","298020",0],["효성화학","298000",0],["후성","093370",0],["휴네시온","290270",1],["휴니드","005870",0,"휴니드테크놀러지스"],["휴럼","353190",1],["휴림로봇","090710",1],["휴림에이텍","078590",1],["휴마시스","205470",1],["휴맥스","115160",1],["휴메딕스","200670",1],["휴비스","079980",0],["휴비츠","065510",1],["휴스틸","005010",0],["휴엠앤씨","263920",1],["휴온스","243070",1],["휴온스글로벌","084110",1],["휴젤","145020",1],["흥구석유","024060",1],["흥국","010240",1],["흥국에프엔비","189980",1],["흥국화재","000540",0,"흥국화재해상보험"],["흥국화재우","000545",0,"흥국화재해상보험1우선주"],["흥아해운","003280",0],["희림","037440",1,"희림종합건축사사무소"],["힘스","238490",1]];
+</script>
+<script>
+/* ============================================================
+   종목 추가 · 한글 이름 · HTS 보기 (v7)
+   - KR_DICT: KRX 상장종목(코스피·코스닥) [약명, 코드, 시장(0=코스피 1=코스닥), (정식명)]
+   - US_DICT: 미국 주요 종목 한글 이름(HTS 표기 기준) [한글, 티커]
+   ============================================================ */
+const US_DICT=[
+  ['애플','AAPL'],['마이크로소프트','MSFT'],['엔비디아','NVDA'],['테슬라','TSLA'],['알파벳A','GOOGL'],['알파벳C','GOOG'],
+  ['아마존닷컴','AMZN'],['메타 플랫폼스','META'],['브로드컴','AVGO'],['AMD','AMD'],['마이크론 테크놀로지','MU'],['인텔','INTC'],
+  ['TSMC','TSM'],['ASML','ASML'],['퀄컴','QCOM'],['ARM 홀딩스','ARM'],['슈퍼 마이크로 컴퓨터','SMCI'],['팔란티어','PLTR'],
+  ['넷플릭스','NFLX'],['오라클','ORCL'],['세일즈포스','CRM'],['어도비','ADBE'],['코인베이스','COIN'],['스트래티지','MSTR'],
+  ['버크셔 해서웨이B','BRK-B'],['JP모건 체이스','JPM'],['비자','V'],['마스터카드','MA'],['일라이 릴리','LLY'],['유나이티드헬스','UNH'],
+  ['엑슨 모빌','XOM'],['월마트','WMT'],['코스트코','COST'],['월트 디즈니','DIS'],['보잉','BA'],['나이키','NKE'],['스타벅스','SBUX'],
+  ['코카콜라','KO'],['펩시코','PEP'],['페이팔','PYPL'],['우버','UBER'],['쇼피파이','SHOP'],['스노우플레이크','SNOW'],
+  ['어플라이드 머티어리얼즈','AMAT'],['램리서치','LRCX'],['KLA','KLAC'],['텍사스 인스트루먼트','TXN'],['마벨 테크놀로지','MRVL'],['델 테크놀로지스','DELL'],
+  ['IBM','IBM'],['시스코 시스템즈','CSCO'],['아이온큐','IONQ'],['로빈후드','HOOD'],['웨스턴 디지털','WDC'],['씨게이트','STX'],
+  ['코닝','GLW'],['버티브 홀딩스','VRT'],['테라다인','TER'],
+  /* 지수·ETF */
+  ['S&P500','^GSPC'],['나스닥','^IXIC'],['다우존스','^DJI'],['코스피','^KS11'],['코스닥','^KQ11'],['SPY','SPY'],['QQQ','QQQ'],['SOXL','SOXL'],['TQQQ','TQQQ']
+];
+const KR_BY_CODE={};
+const US_BY_TICKER={};
+const KR_SEARCH=[];
+function normName(s){return String(s||'').toLowerCase().replace(/\(주\)|\s+/g,'');}
+(function(){
+  KR_DICT.forEach(function(e){
+    const name=e[0],code=e[1],mk=e[2],full=e[3]||'';
+    const item={name:name,code:code,mk:mk,sym:code+(mk===1?'.KQ':'.KS'),nn:normName(name),fn:full?normName(full):'',cc:code.toLowerCase()};
+    KR_BY_CODE[code.toUpperCase()]=item;
+    KR_SEARCH.push(item);
+  });
+  US_DICT.forEach(function(e){
+    if(US_BY_TICKER[e[1]])return;
+    US_BY_TICKER[e[1]]=e[0];
+    KR_SEARCH.push({name:e[0],code:e[1],mk:2,sym:e[1],nn:normName(e[0]),fn:'',cc:e[1].toLowerCase().replace(/^\^/,'')});
+  });
+})();
+
+function resolveKrSym(code){const it=KR_BY_CODE[String(code).toUpperCase()];return it?it.sym:String(code).toUpperCase()+'.KS';}
+function isCodeLikeName(name,sym){
+  const n=String(name||'').trim().toUpperCase();
+  if(!n||n===String(sym).toUpperCase())return true;
+  return /^A?\d{6}(\.K[SQ])?$/.test(n)||(/^[0-9A-Z]{6}(\.K[SQ])?$/.test(n)&&/\d/.test(n));
+}
+/* 이름이 코드/티커 그대로면 한글 이름으로 바꿔 보여줌 (직접 지은 이름은 그대로 둠) */
+function koName(name,sym){
+  const m=/^([0-9A-Z]{6})\.K[SQ]$/.exec(String(sym));
+  if(m&&KR_BY_CODE[m[1]]&&isCodeLikeName(name,sym))return KR_BY_CODE[m[1]].name;
+  if(!m&&US_BY_TICKER[sym]&&(String(name).toUpperCase()===String(sym).toUpperCase()||!String(name).trim()))return US_BY_TICKER[sym];
+  return name;
+}
+
+function searchKR(q,limit){
+  const n=normName(q);
+  if(!n)return [];
+  const codeLike=/^[0-9a-z]{1,6}$/.test(n)&&/\d/.test(n);       /* 숫자 포함 → 코드 검색도 함께 */
+  const padded=/^\d{1,5}$/.test(n)&&n.length>=4?n.padStart(6,'0'):null;   /* 5930 → 005930 (엑셀에서 앞 0이 사라진 경우) */
+  const hits=[];
+  for(let i=0;i<KR_SEARCH.length;i++){
+    const it=KR_SEARCH[i];
+    let sc=99;
+    if(it.nn===n||it.fn===n)sc=0;
+    else if(it.nn.startsWith(n)||(it.fn&&it.fn.startsWith(n)))sc=1;
+    else if(it.nn.includes(n)||(it.fn&&it.fn.includes(n)))sc=2;
+    if(it.mk===2){
+      if(it.cc===n)sc=0;
+      else if(n.length>=2&&it.cc.startsWith(n))sc=Math.min(sc,1);
+    }else if(codeLike){
+      if(it.cc===n)sc=0;
+      else if(it.cc.startsWith(n))sc=Math.min(sc,1);
+    }
+    if(padded&&it.mk!==2&&it.cc===padded)sc=0;
+    if(sc<99)hits.push({it:it,sc:sc});
+  }
+  hits.sort(function(a,b){return a.sc-b.sc||a.it.name.length-b.it.name.length;});
+  return hits.slice(0,limit||8).map(function(h){return h.it;});
+}
+
+/* 코드 칸에 6자리(또는 A+6자리)만 입력해도 .KS/.KQ를 붙여줌 */
+function normalizeSymInput(s){
+  const u=String(s).toUpperCase().trim();
+  const mA=/^A(\d{6})$/.exec(u);
+  if(mA)return resolveKrSym(mA[1]);
+  if(/^[0-9A-Z]{6}$/.test(u)&&/\d/.test(u))return resolveKrSym(u);
+  return String(s).trim();
+}
+
+function escHtml(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+
+/* 입력 문자열 → {name,sym} (못 찾으면 null) */
+function resolveInput(q){
+  const raw=String(q||'').trim();
+  if(!raw)return null;
+  const up=raw.toUpperCase().replace(/\s+/g,'');
+  let m=/^A(\d{6})$/.exec(up);                      /* HTS식 코드: A053800 */
+  if(m){const it=KR_BY_CODE[m[1]];return it?{name:it.name,sym:it.sym}:{name:m[1],sym:m[1]+'.KS'};}
+  if(/^\^[0-9A-Z.\-]+$/.test(up)||/^[0-9A-Z\-]+\.[A-Z]{1,3}$/.test(up)){   /* 야후 티커 직접 입력 */
+    m=/^([0-9A-Z]{6})\.K[SQ]$/.exec(up);
+    const it=m?KR_BY_CODE[m[1]]:null;
+    return {name:it?it.name:(US_BY_TICKER[up]||up),sym:up};
+  }
+  if(/^\d{4,6}$/.test(raw)||(/^[0-9A-Za-z]{6}$/.test(raw)&&/\d/.test(raw))){   /* 숫자 코드 */
+    const code=/^\d{4,6}$/.test(raw)?raw.padStart(6,'0'):up;
+    const it=KR_BY_CODE[code];
+    if(it)return {name:it.name,sym:it.sym};
+    if(/^\d{6}$/.test(code))return {name:code,sym:code+'.KS'};   /* 사전에 없는 신규 종목: .KS → 실패 시 .KQ 자동 재시도 */
+  }
+  const hits=searchKR(raw,8);
+  const nq=normName(raw);
+  if(hits.length&&(hits[0].nn===nq||hits[0].fn===nq))return {name:hits[0].name,sym:hits[0].sym};
+  if(/^[A-Za-z][A-Za-z0-9.\-]{0,9}$/.test(raw)){                 /* 영문 티커 */
+    if(US_BY_TICKER[up])return {name:US_BY_TICKER[up],sym:up};
+    if(hits.length&&hits[0].mk===2&&hits[0].cc===up.toLowerCase())return {name:hits[0].name,sym:hits[0].sym};
+    return {name:up,sym:up};
+  }
+  if(hits.length)return {name:hits[0].name,sym:hits[0].sym};
+  return null;
+}
+
+/* ---- 자동완성 드롭다운 (종목 추가창 / HTS 조회창 공용) ---- */
+const SUG={};
+function sugState(id){return SUG[id]||(SUG[id]={list:[],idx:-1,touched:false});}
+function sugBoxId(id){return id==='view-input'?'view-suggest':'add-suggest';}
+function sugHide(id){
+  const st=sugState(id);st.list=[];st.idx=-1;st.touched=false;
+  const b=document.getElementById(sugBoxId(id));
+  if(b){b.style.display='none';b.innerHTML='';}
+}
+function sugRender(id){
+  const st=sugState(id);
+  const box=document.getElementById(sugBoxId(id));
+  if(!box)return;
+  if(!st.list.length){box.style.display='none';box.innerHTML='';return;}
+  box.innerHTML=st.list.map(function(it,i){
+    return '<div class="sug-item'+(i===st.idx?' on':'')+'" onmousedown="sugPick(\''+id+'\','+i+',event)">'
+      +'<span class="sug-name">'+escHtml(it.name)+'</span>'
+      +'<span class="sug-meta">'+escHtml(it.code)+' · '+(it.mk===2?'미국':(it.mk===1?'코스닥':'코스피'))+'</span></div>';
+  }).join('');
+  box.style.display='block';
+}
+function sugInput(id){
+  const inp=document.getElementById(id);
+  const st=sugState(id);
+  st.list=searchKR(inp?inp.value:'',8);
+  st.idx=st.list.length?0:-1;
+  st.touched=false;
+  sugRender(id);
+}
+function sugKey(id,e){
+  if(e.isComposing||e.keyCode===229)return;   /* 한글 조합 중 Enter는 무시 */
+  const st=sugState(id);
+  if(e.key==='ArrowDown'){
+    e.preventDefault();
+    if(st.list.length){st.idx=(st.idx+1)%st.list.length;st.touched=true;sugRender(id);}
+  }else if(e.key==='ArrowUp'){
+    e.preventDefault();
+    if(st.list.length){st.idx=(st.idx-1+st.list.length)%st.list.length;st.touched=true;sugRender(id);}
+  }else if(e.key==='Enter'){
+    e.preventDefault();sugSubmit(id);
+  }else if(e.key==='Escape'){
+    sugHide(id);
+  }
+}
+function sugApply(id,r){
+  if(id==='view-input')viewStock(r.name,r.sym);else addStockEntry(r.name,r.sym);
+}
+function sugPick(id,i,e){
+  if(e)e.preventDefault();
+  const it=sugState(id).list[i];
+  if(it)sugApply(id,{name:it.name,sym:it.sym});
+}
+function sugSubmit(id){
+  const inp=document.getElementById(id);
+  const q=((inp&&inp.value)||'').trim();
+  if(!q){if(inp)inp.focus();return;}
+  const st=sugState(id);
+  let r=null;
+  if(st.touched&&st.idx>=0&&st.list[st.idx]){const it=st.list[st.idx];r={name:it.name,sym:it.sym};}   /* 방향키로 직접 고른 경우 */
+  else r=resolveInput(q);
+  if(!r){showConfirm('찾을 수 없어요: '+q+' (종목명 / 6자리 코드 / 티커로 입력)');return;}
+  sugApply(id,r);
+}
+function submitAdd(){sugSubmit('add-input');}
+
+/* ---- 종목 추가 ---- */
+function addStockEntry(name,sym){
+  const data=getData();
+  const alt=altSym(sym);
+  const dup=data.stocks.find(function(s){return s.sym===sym||(alt&&s.sym===alt);});
+  const inp=document.getElementById('add-input');
+  if(dup){if(inp)inp.value='';sugHide('add-input');showConfirm('이미 있는 종목: '+koName(dup.name,dup.sym));return;}
+  data.stocks.push({name:koName(name,sym),sym:sym,fixed:false});
+  saveData(data);
+  if(inp)inp.value='';
+  sugHide('add-input');
+  renderTable();
+  if(_tab==='hts')renderHtsList();
+  showConfirm('추가됨: '+koName(name,sym));
+  fetchOneScreening(sym,false);
+}
+
+/* ---- 저장된 목록 정리: A053800 → 053800.KQ, 중복 합치기, 코드로만 된 이름 → 한글 이름 ---- */
+function migrateStocks(){
+  const data=getData();
+  const before=JSON.stringify([data.stocks,data.memos]);
+  const seen={};
+  const out=[];
+  data.stocks.forEach(function(st){
+    const oldSym=st.sym;
+    let sym=oldSym;
+    const mA=/^A(\d{6})$/i.exec(sym);
+    if(mA)sym=resolveKrSym(mA[1]);
+    else if(/^\d{6}$/.test(sym))sym=resolveKrSym(sym);
+    if(sym!==oldSym){
+      st.sym=sym;
+      if(data.memos[oldSym]){
+        data.memos[sym]=Object.assign({},data.memos[oldSym],data.memos[sym]||{});
+        delete data.memos[oldSym];
+      }
+    }
+    if(seen[st.sym]){                                  /* 같은 종목이 둘 → 하나로 합침(좋은 이름 유지) */
+      const keep=seen[st.sym];
+      if(isCodeLikeName(keep.name,keep.sym)&&!isCodeLikeName(st.name,st.sym))keep.name=st.name;
+      return;
+    }
+    seen[st.sym]=st;out.push(st);
+  });
+  out.forEach(function(st){const nn=koName(st.name,st.sym);if(nn!==st.name)st.name=nn;});
+  data.stocks=out;
+  if(JSON.stringify([data.stocks,data.memos])===before)return false;
+  saveData(data);
+  return true;
+}
+
+/* ============================================================
+   탭 / HTS 보기 (왼쪽 종목 목록 + 오른쪽 차트)
+   ============================================================ */
+let _tab='table',_htsSel=null;
+const _recent=[];            /* 표에 없는 조회 종목(세션 동안만) [{sym,name}] */
+const _recentStage={};       /* 조회 종목의 스테이지 {sym:stage} */
+function ensureChartInHts(){
+  const slot=document.getElementById('hts-chart-slot'),p=document.getElementById('chart-panel');
+  if(slot&&p&&p.parentNode!==slot)slot.appendChild(p);
+}
+function switchTab(t,skipSelect){
+  _tab=t;
+  document.getElementById('pane-table').style.display=t==='table'?'':'none';
+  document.getElementById('pane-hts').style.display=t==='hts'?'':'none';
+  document.getElementById('tab-table').classList.toggle('on',t==='table');
+  document.getElementById('tab-hts').classList.toggle('on',t==='hts');
+  closeChartPanel();
+  currentChartSym=null;
+  const p=document.getElementById('chart-panel');
+  if(t==='hts'){
+    ensureChartInHts();
+    renderHtsList();
+    if(!skipSelect){
+      const data=getData();
+      if(data.stocks.length){
+        const keep=_htsSel&&(data.stocks.some(function(x){return x.sym===_htsSel;})||_recent.some(function(x){return x.sym===_htsSel;}));
+        htsSelect(keep?_htsSel:data.stocks[0].sym);
+      }
+    }
+  }else{
+    const home=document.getElementById('chart-home');
+    if(home&&p&&p.parentNode!==home)home.appendChild(p);
+    renderTable();
+  }
+}
+function htsItemHtml(sym,name,stage,tag){
+  const stg=stage?'<span class="hts-stg" style="background:'+STAGE_HEX[stage]+';">S'+stage+'</span>':'<span class="hts-stg hts-ld">-</span>';
+  return '<div class="hts-item'+(sym===_htsSel?' sel':'')+'" data-sym="'+escHtml(sym)+'" data-name="'+escHtml(name)+'" onclick="htsSelect(this.dataset.sym,this.dataset.name)">'
+    +'<span class="hts-nm">'+escHtml(name)+(tag?'<span class="hts-tag">'+tag+'</span>':'')+'</span>'+stg+'</div>';
+}
+function renderHtsList(){
+  const box=document.getElementById('hts-list');
+  if(!box)return;
+  const data=getData();
+  let h='<div class="hts-sec">관심종목 ('+data.stocks.length+')</div>';
+  h+=data.stocks.map(function(s){const r=getResultCache(s.sym);return htsItemHtml(s.sym,koName(s.name,s.sym),r?r.stage:null,'');}).join('');
+  const inTable={};data.stocks.forEach(function(s){inTable[s.sym]=1;});
+  const rec=_recent.filter(function(x){return !inTable[x.sym];});
+  if(rec.length){
+    h+='<div class="hts-sec">최근 조회 (표에 없음)</div>';
+    h+=rec.map(function(x){return htsItemHtml(x.sym,x.name,_recentStage[x.sym]||null,'');}).join('');
+  }
+  box.innerHTML=h;
+}
+function htsOrder(){            /* ↑↓ 이동 순서: 표 종목 → 최근 조회 */
+  const data=getData();
+  const inTable={};data.stocks.forEach(function(s){inTable[s.sym]=1;});
+  return data.stocks.map(function(s){return s.sym;}).concat(_recent.filter(function(x){return !inTable[x.sym];}).map(function(x){return x.sym;}));
+}
+function htsSelect(sym,name){
+  const data=getData();
+  const st=data.stocks.find(function(s){return s.sym===sym;});
+  let nm=name||(st?koName(st.name,st.sym):sym);
+  if(!st){
+    const ex=_recent.find(function(x){return x.sym===sym;});
+    if(ex){nm=ex.name;}
+    else{_recent.unshift({sym:sym,name:nm});if(_recent.length>15)_recent.pop();}
+  }
+  _htsSel=sym;
+  ensureChartInHts();
+  const btn=document.getElementById('hts-addbtn');
+  if(btn)btn.style.display=st?'none':'inline-block';
+  renderHtsList();
+  const sel=document.querySelector('#hts-list .hts-item.sel');
+  if(sel&&sel.scrollIntoView)sel.scrollIntoView({block:'nearest'});
+  openChartPanel(sym,nm);
+  if(!st){                                   /* 조회 종목의 스테이지 표시용 */
+    fetchBars5(sym).then(function(b){
+      if(!b)return;
+      const r=calcScreening(trimYears(b,SCR_YEARS));
+      if(r){_recentStage[sym]=r.stage;if(_tab==='hts')renderHtsList();}
+    });
+  }
+  /* 위/아래 종목 일봉을 미리 받아 두면 ↑↓로 넘길 때 바로 뜸 */
+  setTimeout(function(){
+    if(_htsSel!==sym)return;
+    const order=htsOrder();
+    const k=order.indexOf(sym);
+    [k-1,k+1].forEach(function(j){if(j>=0&&j<order.length)fetchBars5(order[j]);});
+  },500);
+}
+function viewStock(name,sym){
+  const inp=document.getElementById('view-input');
+  if(inp)inp.value='';
+  sugHide('view-input');
+  if(_tab!=='hts')switchTab('hts',true);
+  htsSelect(sym,name);
+}
+function htsAddCurrent(){
+  if(!currentChartSym)return;
+  const sym=currentChartSym,nm=currentChartName||sym;
+  addStockEntry(koName(nm,sym),sym);
+  const btn=document.getElementById('hts-addbtn');
+  if(btn)btn.style.display='none';
+  renderHtsList();
+}
+document.addEventListener('keydown',function(e){
+  if(_tab!=='hts')return;
+  if(e.key!=='ArrowDown'&&e.key!=='ArrowUp')return;
+  const t=e.target;
+  if(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT'||t.isContentEditable))return;
+  const order=htsOrder();
+  if(!order.length)return;
+  e.preventDefault();
+  let k=order.indexOf(_htsSel);
+  if(e.key==='ArrowDown')k=Math.min(order.length-1,k+1);
+  else k=Math.max(0,k<0?0:k-1);
+  htsSelect(order[k]);
+});
+</script>
+<script>
+migrateStocks();
 loadInitial();
 fbSync(()=>{
   if(window._editing)return;
+  migrateStocks();
   renderTable();
+  if(_tab==='hts')renderHtsList();
   setTimeout(function(){if(window.initAllTopScrolls)window.initAllTopScrolls();},100);
+  fillMissing();   /* 다른 기기에서 추가된 종목 등 결과가 없는 것만 받아옴 */
 });
 </script>
 <script>
