@@ -1,4 +1,5 @@
-/* [수정이력] v1.1 TOP30 원본/집계 공통 순수 함수. 단위: 백만원. */
+/* [수정이력] v1.1 TOP30 원본/집계 공통 순수 함수. 단위: 백만원.
+ v1.4 엑셀 Summary 시트 재현용 summaryBlocks/summaryGrid 추가(주 기준 월~금, 블록은 기준일 기준 누적 일수 창). */
 (function(root){
  'use strict';
  const num=v=>v==null||v===''?null:(Number.isFinite(Number(v))?Number(v):null);
@@ -61,7 +62,34 @@
    const a=monday.toISOString().slice(0,10),b=next.toISOString().slice(0,10);
    return dates(days).filter(d=>a<=d&&d<b&&d<=end);
  }
- const api={num,key,uniqueDaily,dates,selectDates,aggregate,streaks,weekDates};
+ function shiftDate(d,n){const t=new Date(d+'T00:00:00Z');t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10);}
+ function mondayOf(d){const t=new Date(d+'T00:00:00Z');return shiftDate(d,-((t.getUTCDay()+6)%7));}
+ // 엑셀 _CALC와 같은 순위: 카운트 많은 순, 같으면 평균 상승률 높은 순.
+ function rankThemes(days,selected,opts){
+   return aggregate(days,selected,{...opts,by:'theme'}).sort((a,b)=>b.count-a.count||((b.avg??-1e9)-(a.avg??-1e9))||a.label.localeCompare(b.label,'ko'));
+ }
+ // 엑셀 Summary 상단 5블록: 0주(이번 주 월요일~기준일), 1주 전(기준일-7일~), 2주 전(-14일~), 3주 전(-21일~), 한달(-28일~).
+ function summaryBlocks(days,end,opts,top=10){
+   const ds=dates(days),defs=[['0주 (이번주)',mondayOf(end)],['1주 전',shiftDate(end,-7)],['2주 전',shiftDate(end,-14)],
+     ['3주 전',shiftDate(end,-21)],['한달',shiftDate(end,-28)]];
+   return defs.map(([label,from])=>{
+     const sel=ds.filter(d=>d>=from&&d<=end);
+     return {label,from,to:end,dayCount:sel.length,
+       rows:rankThemes(days,sel,opts).slice(0,top).map((g,i)=>({rank:i+1,theme:g.label,count:g.count,avg:g.avg}))};
+   });
+ }
+ // 엑셀 Summary 하단 표: 테마 x (0~4주 합계 + 5주 x 영업일 25칸, 각 주는 금→월 순서).
+ function summaryGrid(days,end,opts){
+   const mon=mondayOf(end),weeks=[];
+   for(let w=0;w<5;w++){const m=shiftDate(mon,-7*w);weeks.push([4,3,2,1,0].map(k=>shiftDate(m,k)));}
+   const all=weeks.flat(),present=all.filter(d=>days[d]&&d<=end);
+   const rows=aggregate(days,present,{...opts,by:'theme'}).map(g=>{
+     const per=all.map(d=>(d<=end&&g.days[d])||0);
+     return {theme:g.label,per,sums:weeks.map((_,w)=>per.slice(w*5,w*5+5).reduce((a,b)=>a+b,0))};
+   }).sort((a,b)=>{for(let i=0;i<5;i++){if(b.sums[i]!==a.sums[i])return b.sums[i]-a.sums[i];}return a.theme.localeCompare(b.theme,'ko');});
+   return {weeks,rows};
+ }
+ const api={num,key,uniqueDaily,dates,selectDates,aggregate,streaks,weekDates,shiftDate,mondayOf,rankThemes,summaryBlocks,summaryGrid};
  if(typeof module!=='undefined'&&module.exports)module.exports=api;
  else root.TLCore=api;
 })(typeof window!=='undefined'?window:globalThis);

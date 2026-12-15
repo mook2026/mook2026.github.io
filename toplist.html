@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <!-- [수정이력]
+ v1.4 2026-12-14 엑셀 Summary 시트와 같은 모양의 Summary 화면(기본), 일별 TOP30 한 줄 행·열 너비 조정(날짜 전체 표시).
  v1.1 2026-11-27 TOP30 일별표·주차 Summary·히트맵·테마/섹터 집계·Firebase 조회·PC 업데이트 요청 신규.
  표 JS는 stock_search.html 마스터를 복사하고 tl 접두사 사용. 원본과 화면 편집 사본 분리.
 -->
@@ -141,15 +142,33 @@ tr:hover .ex-table td{background:rgba(255,255,255,0.015);}
 
 .col-rz-ss{position:absolute;right:0;top:0;width:5px;height:100%;cursor:col-resize;z-index:1;}.col-rz-ss:hover{background:var(--stock);}
 .section{padding:12px 20px}.hint{color:var(--text3);font-size:13px;line-height:1.7}.controls{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.controls label{display:flex;gap:5px;align-items:center;font-size:13px}select,input[type=date]{background:var(--bg2);color:var(--text);border:1px solid var(--border2);padding:8px;border-radius:5px}h2{font-size:17px;margin-bottom:10px}.tl-sort{background:transparent;border:0;color:#fbbf24;cursor:pointer;display:block}.tl-both td{border-top-color:#fbbf24!important}.ce-cell{min-height:35px;max-height:160px}.wrap{padding-top:4px}.panel{border:1px solid var(--border);border-radius:8px;padding:12px;margin-top:10px}
+/* v1.4 한 줄 행(compact) 표 */
+.ex-compact .ce-cell{min-height:24px;max-height:96px;padding:4px 8px;line-height:1.4}
+.ex-compact .ce-cell:empty:before{content:''}
+.ex-compact td input[type=date]{padding:4px 6px}
+.ex-compact .drag-handle{padding:2px 3px}
+/* v1.4 엑셀 Summary 재현 */
+.tl-summary{display:none;padding:10px 20px 24px;overflow-x:auto}
+.xl{border-collapse:collapse;font-family:'Noto Sans KR',sans-serif;font-size:13px;color:#111;margin-bottom:22px}
+.xl td{border:1px solid #9aa7b4;padding:3px 8px;text-align:center;white-space:nowrap;color:#111}
+.xl td.l{text-align:left}
+.xl td.gap{border:0;background:transparent;padding:0;min-width:14px}
+.xl td.banner{text-align:left;font-weight:700;font-size:14px;padding:6px 10px}
+.xl td.hd{color:#fff;font-weight:700}
+.xl td.sub{background:#BDD7EE;color:#1F4E79;font-weight:700}
+.xl td.sub2{background:#FCE4D6;color:#1F4E79;font-weight:700}
+.xl td.body{background:#EBF3FB}
+.xl td.zero{color:#9aa7b4}
+.xl td.hit{background:#9DC3E6;font-weight:700}
 </style></head><body>
 <div class="nav"><div class="nav-left"><a class="nav-back" href="home.html">←</a><div class="nav-logo">TOP30 · 테마 자금흐름</div></div><div class="hint" id="tl-identity"></div></div>
 <section class="section"><h2>상승률 · 거래대금 누적 분석</h2>
 <div class="controls">
 <label>기준일 <select id="tl-date" onchange="tlBuild()"></select></label>
-<label>화면 <select id="tl-view" onchange="tlBuild()"><option value="weekly">주차별 Summary</option><option value="daily">일별 TOP30</option><option value="theme">기간별 테마</option><option value="sector">기간별 섹터</option><option value="heatmap">날짜별 히트맵</option></select></label>
-<label>순위 <select id="tl-kind" onchange="tlBuild()"><option value="both">두 순위 통합</option><option value="gainers">상승률 TOP30</option><option value="value">거래대금 TOP30</option></select></label>
+<label>화면 <select id="tl-view" onchange="tlBuild()"><option value="summary" selected>Summary (엑셀형)</option><option value="weekly">주차별 Summary(기존)</option><option value="daily">일별 TOP30</option><option value="theme">기간별 테마</option><option value="sector">기간별 섹터</option><option value="heatmap">날짜별 히트맵</option></select></label>
+<label>순위 <select id="tl-kind" onchange="tlBuild()"><option value="both">두 순위 통합</option><option value="gainers" selected>상승률 TOP30</option><option value="value">거래대금 TOP30</option></select></label>
 <label>집계 기간 <select id="tl-period" onchange="tlBuild()"><option value="5">최근 5거래일</option><option value="20" selected>최근 20거래일</option><option value="all">전체</option></select></label>
-<label>테마 귀속 <select id="tl-allocation" onchange="tlBuild()"><option value="primary">테마1 전액</option><option value="split">두 테마 반분</option></select></label>
+<label>테마 귀속 <select id="tl-allocation" onchange="tlBuild()"><option value="primary">테마1만</option><option value="split" selected>테마1·테마2 모두(엑셀 방식)</option></select></label>
 <label>일별 묶기 <select id="tl-group" onchange="tlBuild()"><option value="none">순위</option><option value="theme">테마</option><option value="sector">섹터</option></select></label>
 <button class="btn" onclick="tlLoad()">Firebase 새로고침</button>
 </div>
@@ -159,8 +178,9 @@ tr:hover .ex-table td{background:rgba(255,255,255,0.015);}
 <p id="tl-status" role="status" class="hint">준비 중…</p>
 <p class="hint">집계는 동일 날짜·종목 중복을 제거합니다. 거래대금은 순유입이 아닌 해당 종목의 거래 규모입니다. 빈 거래대금은 0으로 계산하지 않습니다. 한달은 저장된 최근 20거래일입니다.</p>
 </section>
-<div class="toolbar"><button class="btn" onclick="tlAddRow()">+ 행 추가</button><button class="btn" onclick="tlAddCol()">+ 열 추가</button><button class="btn" onclick="tlReset()">작업 사본 초기화·재집계</button><span class="hint" id="tl-edit-note"></span></div>
-<div id="confirm-bar" class="confirm-bar"></div>
-<div class="wrap"><div style="overflow-x:auto"><table class="ex-table" id="main-table"><thead id="main-thead"></thead><tbody id="main-tbody"></tbody></table><div id="main-empty" class="empty-msg">저장된 데이터가 없습니다.</div></div></div>
+<div id="tl-summary" class="tl-summary"></div>
+<div class="toolbar tl-tablepart"><button class="btn" onclick="tlAddRow()">+ 행 추가</button><button class="btn" onclick="tlAddCol()">+ 열 추가</button><button class="btn" onclick="tlReset()">작업 사본 초기화·재집계</button><span class="hint" id="tl-edit-note"></span></div>
+<div id="confirm-bar" class="confirm-bar tl-tablepart"></div>
+<div class="wrap tl-tablepart"><div style="overflow-x:auto"><table class="ex-table" id="main-table"><thead id="main-thead"></thead><tbody id="main-tbody"></tbody></table><div id="main-empty" class="empty-msg">저장된 데이터가 없습니다.</div></div></div>
 <script src="toplist_core.js"></script><script src="toplist_app.js"></script><script src="toplist_table.js"></script>
 </body></html>

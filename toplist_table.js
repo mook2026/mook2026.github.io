@@ -183,7 +183,7 @@ function tlRender(){
   if(empty) empty.style.display = 'none';
 
   tbody.innerHTML = data.rows.map((row, ri) => {
-    const rh = (data.rowHeights||{})[ri] || 80;
+    const rh = (data.rowHeights||{})[ri] || (data.compact ? 34 : 80);
     const cells = cols.map(c => {
       const val = row[c] || '';
       const w = cw[c] || DEFAULT_W[c] || 180;

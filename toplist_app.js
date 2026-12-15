@@ -1,4 +1,4 @@
-/* [수정이력] v1.1 Firebase 월별 누적 읽기 / 원문 보강 / PC 수집 요청 / Summary 연동. */
+/* [수정이력] v1.4 엑셀형 Summary 화면(tlSummary)·일별 한 줄 행/열 너비·숫자 서식. v1.1 Firebase 월별 누적 읽기 / 원문 보강 / PC 수집 요청 / Summary 연동. */
 'use strict';
 const T=TLCore;
 let tlDays={},tlUser=null,tlDB=null,tlUnsub=null,tlBusy=false;
@@ -11,18 +11,54 @@ const tlFmt=(n,d=0)=>n==null?'':Number(n).toLocaleString('ko-KR',{maximumFractio
 function tlStatus(s){$('tl-status').textContent=s;}
 function tlKey(){return [$('tl-view').value,$('tl-date').value,$('tl-kind').value,$('tl-period').value,$('tl-allocation').value,$('tl-group').value].join('|');}
 function tlSelected(){return T.selectDates(tlDays,$('tl-period').value,$('tl-date').value);}
-function tlRowsToState(cols,rows){return {cols,rows:rows.map(r=>Object.fromEntries(Object.entries(r).map(([k,v])=>[k,tlEscape(v)]))),colWidths:{},rowHeights:{}};}
+const TL_COLW={'날짜':135,'구분':85,'순위':75,'종목명':160,'코드':100,'시장':75,'우선주':90,'상승률(%)':115,'거래대금(백만원)':160,'종가':95,
+ '테마1':125,'테마2':115,'섹터':115,'동시진입':115,'누적출현':100,'연속출현':100,'상승이유·출처발췌':360,'출처':200,'분류':120,'테마':120};
+function tlRowsToState(cols,rows){const colWidths={};cols.forEach(c=>{if(TL_COLW[c])colWidths[c]=TL_COLW[c];});
+ return {cols,rows:rows.map(r=>Object.fromEntries(Object.entries(r).map(([k,v])=>[k,tlEscape(v)]))),colWidths,rowHeights:{},compact:true};}
+const tlMD=d=>d.slice(5,7)+'/'+d.slice(8,10);
+function tlToggle(summary){$('tl-summary').style.display=summary?'block':'none';
+ document.querySelectorAll('.tl-tablepart').forEach(el=>{el.style.display=summary?'none':'';});}
+function tlSummary(date,kind){
+ const box=$('tl-summary'),opts={kind,allocation:$('tl-allocation').value};
+ const BH=['4BACC6','77933C','F79646','C0504D','1F4E79'],GH=['4BACC6','77933C','F79646','C0504D','7030A0'],GS=['DAEEF3','EBF1DE','FFFAC0','FCE4D6','E8D5F5'];
+ const blocks=T.summaryBlocks(tlDays,date,opts,10),grid=T.summaryGrid(tlDays,date,opts);
+ const fmt=v=>v==null?'-':Number(v).toFixed(1),cell=(t,cls,st='')=>`<td class="${cls}" style="${st}">${tlEscape(t)}</td>`;
+ let h='<table class="xl"><tr><td class="banner" style="background:#BDD7EE;color:#1F4E79" colspan="24">📊 테마 강도 분석  |  기준일 '+tlEscape(date)+'</td></tr><tr>';
+ blocks.forEach((b,i)=>{h+=`<td class="hd" colspan="4" style="background:#${BH[i]}">📅 ${tlEscape(b.label)}</td>`+(i<4?'<td class="gap"></td>':'');});
+ h+='</tr><tr>';
+ blocks.forEach((b,i)=>{h+=cell('순위','sub')+cell('테마','sub')+cell('카운트','sub')+cell('평균%','sub2')+(i<4?'<td class="gap"></td>':'');});
+ h+='</tr>';
+ for(let r=0;r<10;r++){h+='<tr>';blocks.forEach((b,i)=>{const x=b.rows[r];
+   h+=cell(r+1,'body')+cell(x?x.theme:'-','body l')+cell(x?x.count:'-','body')+cell(x?fmt(x.avg):'-','body')+(i<4?'<td class="gap"></td>':'');});h+='</tr>';}
+ h+='</table>';
+ h+='<table class="xl"><tr><td class="banner" style="background:#1F4E79;color:#fff" colspan="31">📅 주차별 테마 카운트  |  0주(이번주) ~ 4주 전  |  영업일 기준 주차별 색상 구분</td></tr><tr>';
+ h+=cell('테마','sub l','text-align:center');
+ ['0주합계','1주합계','2주합계','3주합계','4주합계'].forEach((t,w)=>{h+=`<td class="hd" style="background:#${GH[w]}">${t}</td>`;});
+ grid.weeks.forEach((wk,w)=>wk.forEach(d=>{h+=`<td class="hd" style="background:#${GH[w]}">${tlMD(d)}</td>`;}));
+ h+='</tr>';
+ grid.rows.forEach(r=>{h+='<tr>'+cell(r.theme,'body l','font-weight:700;color:#1F4E79');
+   r.sums.forEach((s,w)=>{h+=cell(s,'',`background:#${GS[w]};font-weight:700`);});
+   r.per.forEach((n,i)=>{const w=Math.floor(i/5);h+=n>0?cell(n,'hit'):cell(0,'zero',`background:#${GS[w]}`);});h+='</tr>';});
+ h+='</table>';
+ box.innerHTML=h;
+ $('tl-period-info').textContent='집계 창(엑셀과 동일): '+blocks.map(b=>`${b.label} ${tlMD(b.from)}~${tlMD(b.to)}(저장 ${b.dayCount}일)`).join(' / ');
+ const d=tlDays[date];
+ $('tl-data-info').textContent=d?`기준일 ${date} · ${d.price_basis||'가격 기준 미기록'} · ${(d.warnings||[]).join(' / ')}`:'표시할 날짜 없음';
+ $('tl-edit-note').textContent='';
+}
 function tlBuild(){
  const view=$('tl-view').value,date=$('tl-date').value,kind=$('tl-kind').value,ds=tlSelected();
- if(!date){tlStates[tlKey()]=tlRowsToState(['날짜','종목명'],[]);tlRender();return;}
+ tlToggle(view==='summary');
+ if(!date){if(view==='summary'){$('tl-summary').innerHTML='<div class="empty-msg">저장된 데이터가 없습니다.</div>';return;}tlStates[tlKey()]=tlRowsToState(['날짜','종목명'],[]);tlRender();return;}
+ if(view==='summary'){tlSummary(date,kind);return;}
  const opts={kind,allocation:$('tl-allocation').value};let cols,rows=[];
  if(view==='daily'){
-   cols=['날짜','구분','순위','종목명','코드','시장','우선주','상승률(%)','거래대금(백만원)','종가','테마1','테마2','섹터','동시진입','누적출현','연속출현','상승이유·출처발췌','출처'];
+   cols=['날짜','구분','순위','종목명','테마1','테마2','상승률(%)','거래대금(백만원)','코드','시장','우선주','종가','섹터','동시진입','누적출현','연속출현','상승이유·출처발췌','출처'];
    const day=tlDays[date]||{},stats=T.streaks(tlDays,date,kind),both=new Set(T.uniqueDaily(day).filter(r=>r.kinds.length===2).map(T.key));
    const data=kind==='both'?['gainers','value'].flatMap(k=>(day[k]||[]).map(r=>({...r,kind:k}))):(day[kind]||[]);
    for(const r of data){const st=stats[T.key(r)]||{};rows.push({'날짜':date,'구분':r.kind==='gainers'?'상승률':'거래대금','순위':r.rank,
-    '종목명':r.name,'코드':r.code,'시장':r.market,'우선주':r.preferred?'우선주':'','상승률(%)':r.change_pct,
-    '거래대금(백만원)':r.value_million,'종가':r.close,'테마1':r.theme1,'테마2':r.theme2,'섹터':r.sector,
+    '종목명':r.name,'코드':r.code,'시장':r.market,'우선주':r.preferred?'우선주':'','상승률(%)':r.change_pct==null?'':Number(r.change_pct).toFixed(2),
+    '거래대금(백만원)':tlFmt(r.value_million),'종가':tlFmt(r.close),'테마1':r.theme1,'테마2':r.theme2,'섹터':r.sector,
     '동시진입':both.has(T.key(r))?'● 동시진입':'','누적출현':st.count||0,'연속출현':st.streak||0,
     '상승이유·출처발췌':r.reason||'출처 미확보','출처':(r.evidence||[]).map(e=>e.url).join('\n')});}
    const group=$('tl-group').value;
@@ -49,6 +85,7 @@ function tlBuild(){
  }
  tlStates[tlKey()]=tlRowsToState(cols,rows);
  tlRender();
+ $('main-table').classList.add('ex-compact');
  $('tl-edit-note').textContent='행·열 편집은 현재 화면의 작업용 사본에 적용됩니다. 원본과 자동 집계는 보존됩니다. 초기화로 다시 계산합니다.';
  const d=tlDays[date];
  $('tl-data-info').textContent=d?`기준일 ${date} · 수집 ${d.fetched_at||'과거자료'} · 출처 매칭 ${d.source_match_count??0}종목 · ${(d.warnings||[]).join(' / ')}`:'표시할 날짜 없음';
