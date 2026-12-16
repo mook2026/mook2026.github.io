@@ -1,4 +1,4 @@
-/* [수정이력] v1.4 엑셀형 Summary 화면(tlSummary)·일별 한 줄 행/열 너비·숫자 서식. v1.1 Firebase 월별 누적 읽기 / 원문 보강 / PC 수집 요청 / Summary 연동. */
+/* [수정이력] v1.5 Raw/테마통일/주간 종목 화면 연결(TLX), 직접 고친(manual)·텔레그램 기준 행은 notes가 테마를 덮어쓰지 않음. v1.4 엑셀형 Summary 화면(tlSummary)·일별 한 줄 행/열 너비·숫자 서식. v1.1 Firebase 월별 누적 읽기 / 원문 보강 / PC 수집 요청 / Summary 연동. */
 'use strict';
 const T=TLCore;
 let tlDays={},tlUser=null,tlDB=null,tlUnsub=null,tlBusy=false;
@@ -16,7 +16,7 @@ const TL_COLW={'날짜':135,'구분':85,'순위':75,'종목명':160,'코드':100
 function tlRowsToState(cols,rows){const colWidths={};cols.forEach(c=>{if(TL_COLW[c])colWidths[c]=TL_COLW[c];});
  return {cols,rows:rows.map(r=>Object.fromEntries(Object.entries(r).map(([k,v])=>[k,tlEscape(v)]))),colWidths,rowHeights:{},compact:true};}
 const tlMD=d=>d.slice(5,7)+'/'+d.slice(8,10);
-function tlToggle(summary){$('tl-summary').style.display=summary?'block':'none';
+function tlToggle(summary){$('tl-summary').style.display=summary?'block':'none';if(typeof TLX!=='undefined'&&!summary)TLX.hide();
  document.querySelectorAll('.tl-tablepart').forEach(el=>{el.style.display=summary?'none':'';});}
 function tlSummary(date,kind){
  const box=$('tl-summary'),opts={kind,allocation:$('tl-allocation').value};
@@ -48,6 +48,9 @@ function tlSummary(date,kind){
 }
 function tlBuild(){
  const view=$('tl-view').value,date=$('tl-date').value,kind=$('tl-kind').value,ds=tlSelected();
+ if(['raw','themeedit','stockweek'].includes(view)){tlToggle(true);$('tl-summary').style.display='none';
+   if(view==='stockweek'||date||view==='themeedit'){TLX.render(view);}else{TLX.render('raw');}
+   $('tl-period-info').textContent='';const d0=tlDays[date];$('tl-data-info').textContent=d0?`기준일 ${date} · ${d0.price_basis||''} · ${(d0.warnings||[]).join(' / ')}`:'';return;}
  tlToggle(view==='summary');
  if(!date){if(view==='summary'){$('tl-summary').innerHTML='<div class="empty-msg">저장된 데이터가 없습니다.</div>';return;}tlStates[tlKey()]=tlRowsToState(['날짜','종목명'],[]);tlRender();return;}
  if(view==='summary'){tlSummary(date,kind);return;}
@@ -132,7 +135,7 @@ async function tlLoad(){
    const days={};snaps.forEach(s=>Object.assign(days,s.data().days||{}));
    const notes=await tlDB.collection('toplist_notes').get();
    notes.forEach(s=>{const n=s.data(),day=days[s.id];if(!day)return;const map=new Map((n.rows||[]).map(r=>[T.key(r),r]));
-     for(const kind of ['gainers','value'])for(const row of day[kind]||[]){const x=map.get(T.key(row));if(x){row.reason=x.reason;row.evidence=x.evidence;row.theme1=x.theme1??row.theme1;row.theme2=x.theme2??row.theme2;row.sector=x.sector??row.sector;}}
+     for(const kind of ['gainers','value'])for(const row of day[kind]||[]){const x=map.get(T.key(row));if(x){row.reason=x.reason;row.evidence=x.evidence;if(!row.manual&&row.theme_origin!=='telegram'){row.theme1=x.theme1??row.theme1;row.theme2=x.theme2??row.theme2;row.sector=x.sector??row.sector;}}}
      day.source_status=n.source_status;day.source_match_count=n.source_match_count??day.source_match_count;day.warnings=n.warnings||day.warnings;
    });
    tlInstallData(days);tlStatus(Object.keys(days).length?`로드 완료 · ${Object.keys(days).length}개 날짜`:'저장된 데이터 없음 · PC 수집기를 실행하세요');

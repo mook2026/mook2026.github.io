@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <!-- [수정이력]
+ v1.5 2026-12-15 Raw 시트(테마 직접 수정·저장)·테마 통일·주간 상승률 종목 화면 추가(toplist_raw.js).
  v1.4 2026-12-14 엑셀 Summary 시트와 같은 모양의 Summary 화면(기본), 일별 TOP30 한 줄 행·열 너비 조정(날짜 전체 표시).
  v1.1 2026-11-27 TOP30 일별표·주차 Summary·히트맵·테마/섹터 집계·Firebase 조회·PC 업데이트 요청 신규.
  표 JS는 stock_search.html 마스터를 복사하고 tl 접두사 사용. 원본과 화면 편집 사본 분리.
@@ -160,12 +161,22 @@ tr:hover .ex-table td{background:rgba(255,255,255,0.015);}
 .xl td.body{background:#EBF3FB}
 .xl td.zero{color:#9aa7b4}
 .xl td.hit{background:#9DC3E6;font-weight:700}
+/* v1.5 Raw 시트 · 주간 종목 */
+.tl-extra{display:none;padding:10px 20px 24px;overflow-x:auto}
+.rw{border-collapse:collapse;font-size:13px;color:var(--text)}
+.rw th{font-family:'DM Mono',monospace;font-size:12px;color:var(--text2);background:var(--bg2);border:1px solid var(--border2);padding:6px 9px;text-align:left;white-space:nowrap;position:sticky;top:0}
+.rw td{border:1px solid var(--border);padding:2px 8px;white-space:nowrap}
+.rw td.num{text-align:right;font-family:'DM Mono',monospace}
+.rw td.nm small{color:var(--text3)}
+.rw td.rs{max-width:320px;overflow:hidden;text-overflow:ellipsis;color:var(--text3)}
+.rw-in{width:120px;background:transparent;border:1px solid transparent;color:var(--text);font-size:13px;padding:3px 5px;font-family:'Noto Sans KR',sans-serif}
+.rw-in:focus,.rw-in:hover{border-color:var(--stock);background:rgba(251,191,36,0.06);outline:none}
 </style></head><body>
 <div class="nav"><div class="nav-left"><a class="nav-back" href="home.html">←</a><div class="nav-logo">TOP30 · 테마 자금흐름</div></div><div class="hint" id="tl-identity"></div></div>
 <section class="section"><h2>상승률 · 거래대금 누적 분석</h2>
 <div class="controls">
 <label>기준일 <select id="tl-date" onchange="tlBuild()"></select></label>
-<label>화면 <select id="tl-view" onchange="tlBuild()"><option value="summary" selected>Summary (엑셀형)</option><option value="weekly">주차별 Summary(기존)</option><option value="daily">일별 TOP30</option><option value="theme">기간별 테마</option><option value="sector">기간별 섹터</option><option value="heatmap">날짜별 히트맵</option></select></label>
+<label>화면 <select id="tl-view" onchange="tlBuild()"><option value="summary" selected>Summary (엑셀형)</option><option value="weekly">주차별 Summary(기존)</option><option value="raw">Raw 시트 (수정·저장)</option><option value="themeedit">테마 통일</option><option value="stockweek">주간 상승률 종목</option><option value="daily">일별 TOP30</option><option value="theme">기간별 테마</option><option value="sector">기간별 섹터</option><option value="heatmap">날짜별 히트맵</option></select></label>
 <label>순위 <select id="tl-kind" onchange="tlBuild()"><option value="both">두 순위 통합</option><option value="gainers" selected>상승률 TOP30</option><option value="value">거래대금 TOP30</option></select></label>
 <label>집계 기간 <select id="tl-period" onchange="tlBuild()"><option value="5">최근 5거래일</option><option value="20" selected>최근 20거래일</option><option value="all">전체</option></select></label>
 <label>테마 귀속 <select id="tl-allocation" onchange="tlBuild()"><option value="primary">테마1만</option><option value="split" selected>테마1·테마2 모두(엑셀 방식)</option></select></label>
@@ -182,5 +193,5 @@ tr:hover .ex-table td{background:rgba(255,255,255,0.015);}
 <div class="toolbar tl-tablepart"><button class="btn" onclick="tlAddRow()">+ 행 추가</button><button class="btn" onclick="tlAddCol()">+ 열 추가</button><button class="btn" onclick="tlReset()">작업 사본 초기화·재집계</button><span class="hint" id="tl-edit-note"></span></div>
 <div id="confirm-bar" class="confirm-bar tl-tablepart"></div>
 <div class="wrap tl-tablepart"><div style="overflow-x:auto"><table class="ex-table" id="main-table"><thead id="main-thead"></thead><tbody id="main-tbody"></tbody></table><div id="main-empty" class="empty-msg">저장된 데이터가 없습니다.</div></div></div>
-<script src="toplist_core.js"></script><script src="toplist_app.js"></script><script src="toplist_table.js"></script>
+<script src="toplist_core.js"></script><script src="toplist_app.js"></script><script src="toplist_table.js"></script><script src="toplist_raw.js"></script>
 </body></html>
