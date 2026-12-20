@@ -1,5 +1,6 @@
-/* [수정이력] v1.5 신규: Raw 시트(테마 직접 수정·저장) / 테마 통일 / 주간 상승률 종목. 수정은 Firestore toplists·toplist_meta에 저장(본인 계정만, 규칙 v1.5 필요). */
+/* [수정이력] v1.6 종목명 클릭 → 스크리닝 차트 창(ianChart) 재사용. v1.5 신규: Raw 시트(테마 직접 수정·저장) / 테마 통일 / 주간 상승률 종목. 수정은 Firestore toplists·toplist_meta에 저장(본인 계정만, 규칙 v1.5 필요). */
 'use strict';
+const TL_SCREEN_URL='screening.html'; /* 스크리닝 페이지 파일명이 다르면 여기만 고치세요 */
 const TLX=(function(){
  const IDS={raw:'tl-raw',themeedit:'tl-themeedit',stockweek:'tl-stockweek'};
  const el=id=>document.getElementById(id);
@@ -52,7 +53,7 @@ const TLX=(function(){
   h+='<table class="rw"><thead><tr><th>날짜</th><th>구분</th><th>순위</th><th>종목명</th><th>상승률%</th><th>거래대금(백만)</th><th>종가</th><th>테마1</th><th>테마2</th><th>섹터</th><th>원문 요약</th></tr></thead><tbody>';
   shown.forEach((x,i)=>{
    const r=x.r;
-   h+=`<tr data-i="${i}"><td>${x.date}</td><td>${x.k==='gainers'?'상승률':'거래대금'}</td><td>${esc(r.rank)}</td><td class="nm">${r.manual?'✎ ':''}${esc(r.name)}<small> ${esc(r.code||'')}</small></td>`
+   h+=`<tr data-i="${i}"><td>${x.date}</td><td>${x.k==='gainers'?'상승률':'거래대금'}</td><td>${esc(r.rank)}</td><td class="nm">${r.manual?'✎ ':''}<a href="#" class="rw-chart" title="차트 보기">${esc(r.name)}</a><small> ${esc(r.code||'')}</small></td>`
     +`<td class="num">${r.change_pct==null?'':Number(r.change_pct).toFixed(2)}</td><td class="num">${fmt(r.value_million)}</td><td class="num">${fmt(r.close)}</td>`
     +`<td><input class="rw-in" data-f="theme1" list="tlx-themes" value="${esc(r.theme1)}"></td><td><input class="rw-in" data-f="theme2" list="tlx-themes" value="${esc(r.theme2)}"></td>`
     +`<td>${esc(r.sector||'')}</td><td class="rs" title="${esc(r.reason||'')}">${esc((r.reason||'').slice(0,60))}</td></tr>`;
@@ -61,6 +62,7 @@ const TLX=(function(){
   box._rows=shown;
   el('tlx-q').addEventListener('input',e=>{rawQ=e.target.value;clearTimeout(box._t);box._t=setTimeout(()=>{renderRaw(box);const q=el('tlx-q');q.focus();q.setSelectionRange(q.value.length,q.value.length);},250);});
   box.querySelectorAll('.rw-in').forEach(inp=>inp.addEventListener('change',()=>onEdit(box,inp)));
+  box.querySelectorAll('.rw-chart').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();openChart(box._rows[Number(a.closest('tr').dataset.i)].r);}));
  }
  async function onEdit(box,inp){
   const tr=inp.closest('tr'),x=box._rows[Number(tr.dataset.i)],r=x.r;
@@ -95,6 +97,17 @@ const TLX=(function(){
    });
   }
   await tlDB.collection('toplist_meta').doc('overrides').set({stocks:{[stockName]:{theme1:t1,theme2:t2}}},{merge:true});
+ }
+ /* ---------- 차트 창 (한 번 열면 계속 같은 창에서 종목만 바뀜) ---------- */
+ function chartUrl(sym,name){return TL_SCREEN_URL+'?'+new URLSearchParams(sym?{sym,name}:{name}).toString();}
+ function openChart(r){
+  const sym=r.code?(r.code+'.'+(r.market||'KS')):'';
+  const w=window.open('','ianChart');   /* 이미 열린 ianChart 창이 있으면 그 창을 돌려줌(주소 이동 없음) */
+  if(!w){setNote('팝업이 차단되었습니다. 주소창 오른쪽의 팝업 허용을 눌러 주세요.');return;}
+  let ready=false;
+  try{ready=typeof w.ianShow==='function';}catch(e){ready=false;}
+  if(ready&&w.ianShow(sym,r.name)){w.focus();return;}
+  w.location.href=chartUrl(sym,r.name);w.focus();
  }
  /* ---------- 테마 통일 ---------- */
  function similar(cnt){

@@ -1,4 +1,4 @@
-/* [수정이력] v1.5 Raw/테마통일/주간 종목 화면 연결(TLX), 직접 고친(manual)·텔레그램 기준 행은 notes가 테마를 덮어쓰지 않음. v1.4 엑셀형 Summary 화면(tlSummary)·일별 한 줄 행/열 너비·숫자 서식. v1.1 Firebase 월별 누적 읽기 / 원문 보강 / PC 수집 요청 / Summary 연동. */
+/* [수정이력] v1.6 접속 시 오늘 데이터가 없으면 PC에 자동 요청(tlAutoRequest). v1.5 Raw/테마통일/주간 종목 화면 연결(TLX), 직접 고친(manual)·텔레그램 기준 행은 notes가 테마를 덮어쓰지 않음. v1.4 엑셀형 Summary 화면(tlSummary)·일별 한 줄 행/열 너비·숫자 서식. v1.1 Firebase 월별 누적 읽기 / 원문 보강 / PC 수집 요청 / Summary 연동. */
 'use strict';
 const T=TLCore;
 let tlDays={},tlUser=null,tlDB=null,tlUnsub=null,tlBusy=false;
@@ -139,9 +139,10 @@ async function tlLoad(){
      day.source_status=n.source_status;day.source_match_count=n.source_match_count??day.source_match_count;day.warnings=n.warnings||day.warnings;
    });
    tlInstallData(days);tlStatus(Object.keys(days).length?`로드 완료 · ${Object.keys(days).length}개 날짜`:'저장된 데이터 없음 · PC 수집기를 실행하세요');
+   tlAutoRequest();
  }catch(e){tlStatus('조회 실패: '+e.message);}finally{tlBusy=false;}
 }
-async function tlRequest(){
+async function tlRequest(auto){
  if(tlDemo){tlStatus('샘플 모드에서는 수집 요청을 보내지 않습니다.');return;}
  if(!tlUser)return;
  const date=$('tl-request-date').value;
@@ -152,8 +153,19 @@ async function tlRequest(){
      if(['queued','running'].includes(old.status))throw Error('기존 요청이 대기/진행 중입니다. PC 연결창을 확인하세요.');
      tx.set(ref,{owner_uid:tlUser.uid,date,status:'queued',request_id:crypto.randomUUID(),
        requested_at:firebase.firestore.FieldValue.serverTimestamp(),message:'PC 연결 대기'});});
-   tlStatus('요청됨 · 집 PC의 홈페이지 연결 대기 창이 실행 중이어야 합니다.');
- }catch(e){tlStatus('요청 실패: '+e.message);}
+   tlStatus((auto?'오늘 데이터가 없어 자동으로 ':'')+'요청됨 · 집 PC가 켜져 있고 요청 대기가 실행 중이어야 합니다.');
+ }catch(e){tlStatus((auto?'자동 요청 건너뜀: ':'요청 실패: ')+e.message);}
+}
+/* v1.6: 접속하면 (평일·15:40 이후·오늘 데이터 없음·대기 중 요청 없음)일 때 1회 자동 요청. 같은 탭에서는 날짜당 1번만. */
+async function tlAutoRequest(){
+ if(tlDemo||!tlUser||!tlDB)return;
+ const p=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false,weekday:'short'}).formatToParts(new Date()),g=t=>p.find(x=>x.type===t).value;
+ const today=g('year')+'-'+g('month')+'-'+g('day'),hm=Number(g('hour'))*60+Number(g('minute')),wd=g('weekday');
+ if(wd==='Sat'||wd==='Sun'||hm<15*60+40)return;
+ if(tlDays[today])return;
+ try{if(sessionStorage.getItem('tl_auto_'+today))return;sessionStorage.setItem('tl_auto_'+today,'1');}catch(e){}
+ $('tl-request-date').value=today;
+ try{await tlRequest(true);}catch(e){}
 }
 async function tlCancel(){
  if(tlDemo||!tlUser)return;try{

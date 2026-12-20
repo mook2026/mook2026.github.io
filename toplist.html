@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <!-- [수정이력]
+ v1.6 2026-12-17 Raw 종목명 클릭 시 스크리닝 차트 창 연결, 접속 시 오늘 데이터가 없으면 PC에 자동 요청.
  v1.5 2026-12-15 Raw 시트(테마 직접 수정·저장)·테마 통일·주간 상승률 종목 화면 추가(toplist_raw.js).
  v1.4 2026-12-14 엑셀 Summary 시트와 같은 모양의 Summary 화면(기본), 일별 TOP30 한 줄 행·열 너비 조정(날짜 전체 표시).
  v1.1 2026-11-27 TOP30 일별표·주차 Summary·히트맵·테마/섹터 집계·Firebase 조회·PC 업데이트 요청 신규.
@@ -171,6 +172,7 @@ tr:hover .ex-table td{background:rgba(255,255,255,0.015);}
 .rw td.rs{max-width:320px;overflow:hidden;text-overflow:ellipsis;color:var(--text3)}
 .rw-in{width:120px;background:transparent;border:1px solid transparent;color:var(--text);font-size:13px;padding:3px 5px;font-family:'Noto Sans KR',sans-serif}
 .rw-in:focus,.rw-in:hover{border-color:var(--stock);background:rgba(251,191,36,0.06);outline:none}
+.rw a.rw-chart{color:var(--stock);text-decoration:none;cursor:pointer}.rw a.rw-chart:hover{text-decoration:underline}
 </style></head><body>
 <div class="nav"><div class="nav-left"><a class="nav-back" href="home.html">←</a><div class="nav-logo">TOP30 · 테마 자금흐름</div></div><div class="hint" id="tl-identity"></div></div>
 <section class="section"><h2>상승률 · 거래대금 누적 분석</h2>

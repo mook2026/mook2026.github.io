@@ -53,6 +53,10 @@
       거래량은 야후 값(거래소 기준 미확인). 예전에 저장된 일봉에 거래량이 없으면 차트를 열 때 종목당 1회만 전체 재수신.
   [주의] market_index.html은 이 작업으로 수정하지 않음(별도 페이지로 분리)
   [주의] 캐시 키(mstage_ 접두사)는 Firebase 저장 제외 규칙 유지
+  v10. 홈페이지 TOP30 Raw 시트에서 종목을 누르면 이 화면의 차트가 바로 바뀌도록 연결
+      - 주소로 종목 지정: screening.html?sym=005930.KS&name=삼성전자 (sym 없이 name만 와도 검색해서 엽니다)
+      - 이미 열려 있는 창(이름 ianChart)에는 새로고침 없이 window.ianShow(sym,name)로 종목만 바꿈
+      - 기존 v9 기능은 그대로
 -->
 <head>
 <meta charset="UTF-8">
@@ -2583,6 +2587,31 @@ fbSync(()=>{
     },true);
   };
   window.TOP_SCROLL_V3_LOADED=true;
+})();
+</script>
+<script>
+/* v10: 외부(TOP30 Raw)에서 종목 지정. ?sym=&name= 또는 window.ianShow(sym,name) */
+(function(){
+  function show(sym,name){
+    try{
+      if(!sym&&name){const r=searchKR(name,1)[0];if(r){sym=r.sym;name=r.name;}}
+      if(!sym)return false;
+      if(/^\d{6}$/.test(sym))sym+='.KS';   /* 시장 표기가 없으면 코스피로 시도(실패 시 기존 로직이 코스닥 재시도) */
+      viewStock(name||sym,sym);
+      document.title=(name||sym)+' · 스크리닝';
+      return true;
+    }catch(e){console.error('ianShow',e);return false;}
+  }
+  window.ianShow=show;
+  const q=new URLSearchParams(location.search),sym=q.get('sym'),name=q.get('name');
+  if(sym||name){
+    let n=0;const t=setInterval(function(){
+      n++;
+      if(typeof viewStock==='function'&&typeof switchTab==='function'&&typeof htsSelect==='function'&&KR_SEARCH!==undefined){
+        clearInterval(t);show(sym,name);
+      }else if(n>40)clearInterval(t);
+    },250);
+  }
 })();
 </script>
 </body>
