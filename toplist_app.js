@@ -1,4 +1,4 @@
-/* [수정이력] v1.6 접속 시 오늘 데이터가 없으면 PC에 자동 요청(tlAutoRequest). v1.5 Raw/테마통일/주간 종목 화면 연결(TLX), 직접 고친(manual)·텔레그램 기준 행은 notes가 테마를 덮어쓰지 않음. v1.4 엑셀형 Summary 화면(tlSummary)·일별 한 줄 행/열 너비·숫자 서식. v1.1 Firebase 월별 누적 읽기 / 원문 보강 / PC 수집 요청 / Summary 연동. */
+/* [수정이력] v1.7 PC 응답(heartbeat) 표시, 빠진 거래일 자동/수동 일괄 요청, 요청 기본일=마지막 거래일. v1.6 접속 시 오늘 데이터가 없으면 PC에 자동 요청(tlAutoRequest). v1.5 Raw/테마통일/주간 종목 화면 연결(TLX), 직접 고친(manual)·텔레그램 기준 행은 notes가 테마를 덮어쓰지 않음. v1.4 엑셀형 Summary 화면(tlSummary)·일별 한 줄 행/열 너비·숫자 서식. v1.1 Firebase 월별 누적 읽기 / 원문 보강 / PC 수집 요청 / Summary 연동. */
 'use strict';
 const T=TLCore;
 let tlDays={},tlUser=null,tlDB=null,tlUnsub=null,tlBusy=false;
@@ -142,30 +142,57 @@ async function tlLoad(){
    tlAutoRequest();
  }catch(e){tlStatus('조회 실패: '+e.message);}finally{tlBusy=false;}
 }
-async function tlRequest(auto){
+/* ===== v1.7 요청 로직: 마지막 거래일 계산 · 빠진 날 찾기 · PC 응답 표시 ===== */
+let tlSkipped=new Set(),tlWorkerSeen=null,tlJobStatus='';
+function tlKst(){const p=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false,weekday:'short'}).formatToParts(new Date()),g=t=>p.find(x=>x.type===t).value;
+ return {date:g('year')+'-'+g('month')+'-'+g('day'),hm:(Number(g('hour'))%24)*60+Number(g('minute')),wd:g('weekday')};}
+function tlShift(d,n){const t=new Date(d+'T00:00:00Z');t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10);}
+function tlIsWeekend(d){const w=new Date(d+'T00:00:00Z').getUTCDay();return w===0||w===6;}
+function tlPrevWeekday(d){let x=tlShift(d,-1);while(tlIsWeekend(x))x=tlShift(x,-1);return x;}
+/* 지금 시각 기준 가장 최근 '확정 가능한' 거래일(평일 15:40 이후면 오늘, 아니면 직전 평일) */
+function tlLastTradingDay(){const k=tlKst();let d=k.date;if(tlIsWeekend(d)||k.hm<15*60+40)d=tlPrevWeekday(d);while(tlIsWeekend(d))d=tlPrevWeekday(d);return d;}
+/* 마지막 거래일부터 거슬러 올라가며 저장 안 된 평일(최대 5일, 저장된 가장 이른 날짜 이후만). 휴장일로 판정된 날은 제외 */
+function tlMissingDates(){
+ const have=Object.keys(tlDays).sort();if(!have.length)return [];
+ const first=have[0],out=[];let d=tlLastTradingDay();
+ for(let i=0;i<12&&out.length<5&&d>first;i++){if(!tlDays[d]&&!tlSkipped.has(d))out.push(d);d=tlPrevWeekday(d);}
+ return out.reverse();
+}
+function tlWorkerText(){
+ if(!tlWorkerSeen)return 'PC 응답 기록 없음 (집 PC 요청 대기가 아직 한 번도 켜지지 않았거나 v1.7 미적용)';
+ const sec=Math.round((Date.now()-tlWorkerSeen)/1000);
+ if(sec<=120)return 'PC 연결됨 ✔ (대기 중 · '+sec+'초 전 응답)';
+ const m=Math.round(sec/60),t=m<90?m+'분 전':m<2880?Math.round(m/60)+'시간 전':Math.round(m/1440)+'일 전';
+ return 'PC 응답 없음 ✖ (마지막 응답 '+t+') · 집 PC를 켜고 요청 대기(자동시작/메뉴 5)를 확인하세요';
+}
+function tlShowJob(j){
+ const el=$('tl-job');if(!el)return;
+ el.textContent=(j?`PC 요청: ${j.status} · ${j.message||''}`:'PC 요청 없음')+'  |  '+tlWorkerText();
+ const live=tlWorkerSeen&&(Date.now()-tlWorkerSeen)<=120000;
+ el.style.color=live?'':'#f59e0b';
+}
+async function tlRequest(auto,dates){
  if(tlDemo){tlStatus('샘플 모드에서는 수집 요청을 보내지 않습니다.');return;}
  if(!tlUser)return;
- const date=$('tl-request-date').value;
- if(!/^\d{4}-\d{2}-\d{2}$/.test(date)){tlStatus('수집 기준일을 선택하세요.');return;}
+ dates=Array.isArray(dates)&&dates.length?dates:[$('tl-request-date').value];
+ if(dates.some(d=>!/^\d{4}-\d{2}-\d{2}$/.test(d))){tlStatus('수집 기준일을 선택하세요.');return;}
  try{
    const ref=tlDB.collection('toplist_jobs').doc(tlUser.uid);
    await tlDB.runTransaction(async tx=>{const snap=await tx.get(ref),old=snap.data()||{};
-     if(['queued','running'].includes(old.status))throw Error('기존 요청이 대기/진행 중입니다. PC 연결창을 확인하세요.');
-     tx.set(ref,{owner_uid:tlUser.uid,date,status:'queued',request_id:crypto.randomUUID(),
-       requested_at:firebase.firestore.FieldValue.serverTimestamp(),message:'PC 연결 대기'});});
-   tlStatus((auto?'오늘 데이터가 없어 자동으로 ':'')+'요청됨 · 집 PC가 켜져 있고 요청 대기가 실행 중이어야 합니다.');
+     if(old.status==='running')throw Error('PC가 지금 수집 중입니다. 끝난 뒤 다시 요청하세요.');
+     tx.set(ref,{owner_uid:tlUser.uid,date:dates[dates.length-1],dates,status:'queued',request_id:crypto.randomUUID(),
+       requested_at:firebase.firestore.FieldValue.serverTimestamp(),message:'PC 연결 대기 · '+dates.join(', ')},{merge:true});});
+   tlStatus((auto?'빠진 날이 있어 자동으로 ':'')+'요청됨('+dates.join(', ')+') · '+(tlWorkerSeen&&Date.now()-tlWorkerSeen<=120000?'PC가 곧 처리합니다.':'PC가 응답하지 않습니다. 집 PC를 켜면 처리됩니다.'));
  }catch(e){tlStatus((auto?'자동 요청 건너뜀: ':'요청 실패: ')+e.message);}
 }
-/* v1.6: 접속하면 (평일·15:40 이후·오늘 데이터 없음·대기 중 요청 없음)일 때 1회 자동 요청. 같은 탭에서는 날짜당 1번만. */
+function tlRequestMissing(){const m=tlMissingDates();if(!m.length){tlStatus('빠진 거래일이 없습니다. (마지막 거래일 '+tlLastTradingDay()+')');return;}tlRequest(false,m);}
+/* 접속하면 빠진 거래일이 있을 때 1회 자동 요청(같은 탭에서 같은 목록은 1번만) */
 async function tlAutoRequest(){
  if(tlDemo||!tlUser||!tlDB)return;
- const p=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false,weekday:'short'}).formatToParts(new Date()),g=t=>p.find(x=>x.type===t).value;
- const today=g('year')+'-'+g('month')+'-'+g('day'),hm=Number(g('hour'))*60+Number(g('minute')),wd=g('weekday');
- if(wd==='Sat'||wd==='Sun'||hm<15*60+40)return;
- if(tlDays[today])return;
- try{if(sessionStorage.getItem('tl_auto_'+today))return;sessionStorage.setItem('tl_auto_'+today,'1');}catch(e){}
- $('tl-request-date').value=today;
- try{await tlRequest(true);}catch(e){}
+ const m=tlMissingDates();if(!m.length)return;
+ const key='tl_auto_'+m.join(',');
+ try{if(sessionStorage.getItem(key))return;sessionStorage.setItem(key,'1');}catch(e){}
+ try{await tlRequest(true,m);}catch(e){}
 }
 async function tlCancel(){
  if(tlDemo||!tlUser)return;try{
@@ -175,7 +202,7 @@ async function tlCancel(){
  }catch(e){tlStatus(e.message);}
 }
 async function tlStart(){
- $('tl-request-date').value=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ $('tl-request-date').value=tlLastTradingDay();
  $('tl-identity').textContent=tlDemo?'샘플 모드':'로그인 확인 중';
  if(tlDemo){await tlLoad();return;}
  try{
@@ -189,8 +216,11 @@ async function tlStart(){
    firebase.auth().onAuthStateChanged(user=>{
     if(!user){location.href='home.html';return;}tlUser=user;$('tl-identity').textContent='로그인됨 · UID: '+user.uid;
     tlLoad();if(tlUnsub)tlUnsub();
-    tlUnsub=tlDB.collection('toplist_jobs').doc(user.uid).onSnapshot(s=>{if(!s.exists)return;const j=s.data();
-      $('tl-job').textContent=`PC 요청: ${j.status} · ${j.message||''}`;if(j.status==='done')tlLoad();},e=>{$('tl-job').textContent='요청 상태 조회 실패: '+e.message;});
+    tlUnsub=tlDB.collection('toplist_jobs').doc(user.uid).onSnapshot(s=>{
+      const j=s.exists?s.data():null;
+      if(j){tlSkipped=new Set(j.skipped_dates||[]);tlWorkerSeen=j.worker_seen_at&&j.worker_seen_at.toMillis?j.worker_seen_at.toMillis():null;}
+      tlShowJob(j);if(j&&j.status==='done'&&tlJobStatus!=='done')tlLoad();tlJobStatus=j?j.status:'';},e=>{$('tl-job').textContent='요청 상태 조회 실패: '+e.message;});
+    if(!window._tlBeat)window._tlBeat=setInterval(()=>{if($('tl-job')&&tlUser)tlShowJob({status:tlJobStatus||'-',message:''});},30000);
    });
  }catch(e){tlStatus('초기화 실패: '+e.message);}
 }

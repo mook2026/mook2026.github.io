@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <!-- [수정이력]
+ v1.7 2026-12-20 PC 응답 상태 표시, 빠진 거래일 일괄 요청 버튼.
  v1.6 2026-12-17 Raw 종목명 클릭 시 스크리닝 차트 창 연결, 접속 시 오늘 데이터가 없으면 PC에 자동 요청.
  v1.5 2026-12-15 Raw 시트(테마 직접 수정·저장)·테마 통일·주간 상승률 종목 화면 추가(toplist_raw.js).
  v1.4 2026-12-14 엑셀 Summary 시트와 같은 모양의 Summary 화면(기본), 일별 TOP30 한 줄 행·열 너비 조정(날짜 전체 표시).
@@ -186,7 +187,7 @@ tr:hover .ex-table td{background:rgba(255,255,255,0.015);}
 <button class="btn" onclick="tlLoad()">Firebase 새로고침</button>
 </div>
 <p class="hint" id="tl-period-info"></p><p class="hint" id="tl-data-info"></p>
-<div class="panel"><div class="controls"><label>수집 기준일 <input type="date" id="tl-request-date"></label><button class="btn primary" onclick="tlRequest()">PC에 업데이트 요청</button><button class="btn" onclick="tlCancel()">대기 요청 취소</button></div>
+<div class="panel"><div class="controls"><label>수집 기준일 <input type="date" id="tl-request-date"></label><button class="btn primary" onclick="tlRequest()">PC에 업데이트 요청</button><button class="btn" onclick="tlCancel()">대기 요청 취소</button><button class="btn" onclick="tlRequestMissing()" title="저장 안 된 최근 거래일(최대 5일)을 한 번에 요청">빠진 날 모두 요청</button></div>
 <p class="hint">집 PC에서 ‘홈페이지 연결 대기’를 실행해야 작동합니다. PC가 꺼져 있으면 대기합니다. 일봉 전종목 최초 수집은 수십 분이 걸릴 수 있습니다.</p><p class="hint" id="tl-job"></p></div>
 <p id="tl-status" role="status" class="hint">준비 중…</p>
 <p class="hint">집계는 동일 날짜·종목 중복을 제거합니다. 거래대금은 순유입이 아닌 해당 종목의 거래 규모입니다. 빈 거래대금은 0으로 계산하지 않습니다. 한달은 저장된 최근 20거래일입니다.</p>
