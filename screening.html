@@ -57,6 +57,12 @@
       - 주소로 종목 지정: screening.html?sym=005930.KS&name=삼성전자 (sym 없이 name만 와도 검색해서 엽니다)
       - 이미 열려 있는 창(이름 ianChart)에는 새로고침 없이 window.ianShow(sym,name)로 종목만 바꿈
       - 기존 v9 기능은 그대로
+  v11. 띠(20/40선 사이) 추가 - 메인 차트(일/주/월, 표·HTS 보기 공통)
+      - 띠 = EMA20과 EMA40 사이를 면으로 채움. 양전(EMA20>EMA40)=시안, 음전(EMA20<EMA40)=마젠타
+      - 뒤집히는 날(교차점)에 원 + ▲양전/▼음전 표시 (너무 붙은 표시는 생략)
+      - 스테이지 배경 투명도 0.18 → 0.12 (띠가 묻히지 않게). 띠는 캔들·이평선 뒤, 스테이지 배경 위에 그림
+      - 지표 칩에 '띠' 추가(기본 ON, 켜고 끄기 저장). 범례에 띠 양전/음전 표시
+      - 신호 판정·표·저장엔진 등 기존 로직은 변경 없음
 -->
 <head>
 <meta charset="UTF-8">
@@ -1495,6 +1501,7 @@ function renderTLBChart(uptoIdx){
 
 /* ===== v9 공용: 지표 칩 / 보기 범위 / RSI / 포맷 ===== */
 const IND_DEF=[
+  {k:'band',name:'띠',on:true,ids:[]},
   {k:'rib',name:'단계띠',on:false,ids:['chart-wrap-ribbon']},
   {k:'vol',name:'거래량',on:true,ids:['chart-wrap-vol']},
   {k:'amt',name:'거래대금',on:false,ids:['chart-wrap-amt']},
@@ -1532,6 +1539,7 @@ function buildIndChips(){
 }
 function toggleInd(k){
   IND[k]=!IND[k];saveInd();applyIndicatorVisibility();
+  if(k==='band'&&chartObj)chartObj.update('none');
   setTimeout(function(){
     if(IND[k]){
       if(k==='tlb'){if(_chartBars.length)renderTLBChart(_chartBars.length-1);}
@@ -1724,7 +1732,7 @@ async function renderChart(){
         const rv=parseInt(hex.slice(1,3),16),gv=parseInt(hex.slice(3,5),16),bv=parseInt(hex.slice(5,7),16);
         const x0=x.getPixelForValue(i);
         const x1=i<stageFilled.length-1?x.getPixelForValue(i+1):right;
-        c.fillStyle='rgba('+rv+','+gv+','+bv+',0.18)';
+        c.fillStyle='rgba('+rv+','+gv+','+bv+',0.12)';
         c.fillRect(x0,top,x1-x0+1,bottom-top);
       }
       let prev=null,gs=0;
@@ -1759,12 +1767,72 @@ async function renderChart(){
     if(tfBtns)tfBtns.appendChild(resetBtn);
   }
 
+  /* v11: 띠 = EMA20~EMA40 사이 면. 양전(20>40)=시안, 음전(20<40)=마젠타. 교차점에 원+글자 */
+  const BAND_UP='34,211,238',BAND_DN='232,121,249';
+  const bandPlugin={
+    id:'maBand',
+    beforeDatasetsDraw(chart){
+      if(!IND.band)return;
+      const area=chart.chartArea,x=chart.scales.x,y=chart.scales.y;
+      if(!area||!x||!y)return;
+      const c=chart.ctx,n=ema20.length;
+      c.save();
+      c.beginPath();c.rect(area.left,area.top,area.right-area.left,area.bottom-area.top);c.clip();
+      let run=null,runSign=0,prev=null,prevD=0;
+      const crosses=[];
+      const flush=function(){
+        if(run&&run.length>1){
+          c.beginPath();c.moveTo(run[0].x,run[0].a);
+          for(let k=1;k<run.length;k++)c.lineTo(run[k].x,run[k].a);
+          for(let k=run.length-1;k>=0;k--)c.lineTo(run[k].x,run[k].b);
+          c.closePath();
+          c.fillStyle='rgba('+(runSign>0?BAND_UP:BAND_DN)+',0.55)';
+          c.fill();
+        }
+        run=null;
+      };
+      for(let i=0;i<n;i++){
+        if(ema20[i]==null||ema40[i]==null){flush();prev=null;continue;}
+        const d=ema20[i]-ema40[i];
+        const xp=x.getPixelForValue(i);
+        const p={x:xp,a:y.getPixelForValue(ema20[i]),b:y.getPixelForValue(ema40[i])};
+        const s=d>0?1:(d<0?-1:0);
+        if(run===null){run=[p];runSign=s||1;prev=p;prevD=d;continue;}
+        if(s!==0&&s!==runSign){
+          const t=prevD/(prevD-d);
+          const xc=prev.x+(xp-prev.x)*t,yc=prev.a+(p.a-prev.a)*t;
+          const cp={x:xc,a:yc,b:yc};
+          run.push(cp);flush();
+          run=[cp,p];runSign=s;
+          crosses.push({x:xc,y:yc,up:s>0});
+        }else run.push(p);
+        prev=p;prevD=d;
+      }
+      flush();
+      let lastX=-1e9;
+      crosses.forEach(function(k){
+        if(k.x<area.left||k.x>area.right)return;
+        if(k.x-lastX<34)return;   /* 너무 붙은 전환은 생략 */
+        lastX=k.x;
+        const col=k.up?'#22d3ee':'#e879f9';
+        c.lineWidth=2;c.strokeStyle=col;
+        c.beginPath();c.arc(k.x,k.y,7,0,Math.PI*2);c.stroke();
+        const txt=k.up?'▲양전':'▼음전';
+        c.font='bold 11px Noto Sans KR,sans-serif';c.textAlign='center';
+        const ty=Math.max(area.top+24,Math.min(area.bottom-6,k.up?k.y-12:k.y+22));
+        c.lineWidth=3;c.strokeStyle='rgba(0,0,0,0.85)';c.strokeText(txt,k.x,ty);
+        c.fillStyle=col;c.fillText(txt,k.x,ty);
+      });
+      c.restore();
+    }
+  };
+
   const priceCandlePlugin=makeCandlestickPlugin(bars,{upColor:'#ef4444',downColor:'#3b82f6',widthRatio:0.62});
 
   try{
   chartObj=new Chart(ctx,{
     type:'line',
-    plugins:[stageBgPlugin,priceCandlePlugin],
+    plugins:[stageBgPlugin,bandPlugin,priceCandlePlugin],
     data:{
       labels:tickLabels,
       datasets:[
@@ -1773,7 +1841,9 @@ async function renderChart(){
         {label:'EMA5',type:'line',data:ema5,borderColor:'#f472b6',borderWidth:1.5,pointRadius:0,fill:false,spanGaps:true,tension:0},
         {label:'EMA20',type:'line',data:ema20,borderColor:'#ca8a04',borderWidth:1.5,pointRadius:0,fill:false,spanGaps:true,tension:0},
         {label:'EMA40',type:'line',data:ema40,borderColor:'#3b82f6',borderWidth:1.5,pointRadius:0,fill:false,spanGaps:true,tension:0},
-        {label:'슈팅선',type:'line',data:shootArr,borderColor:'#fb923c',borderWidth:1.5,borderDash:[5,4],pointRadius:0,fill:false,spanGaps:true,tension:0}
+        {label:'슈팅선',type:'line',data:shootArr,borderColor:'#fb923c',borderWidth:1.5,borderDash:[5,4],pointRadius:0,fill:false,spanGaps:true,tension:0},
+        {label:'띠 양전(20>40)',type:'line',data:bars.map(()=>null),borderColor:'#22d3ee',backgroundColor:'rgba(34,211,238,0.55)',borderWidth:1,pointRadius:0,fill:true},
+        {label:'띠 음전(20<40)',type:'line',data:bars.map(()=>null),borderColor:'#e879f9',backgroundColor:'rgba(232,121,249,0.55)',borderWidth:1,pointRadius:0,fill:true}
       ]
     },
     options:{
@@ -1787,7 +1857,7 @@ async function renderChart(){
       plugins:{
         legend:{display:true,labels:{color:'#ccc',font:{size:11},boxWidth:20,filter:function(item){return !item.text.startsWith('_');}}},
         tooltip:{
-          filter:function(item){return !item.dataset.label.startsWith('_');},
+          filter:function(item){return !item.dataset.label.startsWith('_')&&!item.dataset.label.startsWith('띠');},
           callbacks:{
           title:function(items){const idx=items[0]?.dataIndex;return idx!=null?allLabels[idx]:'';},
           beforeBody:function(items){
